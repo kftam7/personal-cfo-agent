@@ -1,0 +1,56 @@
+# Ledger Desk
+
+Phase 1 of a learning-focused financial reconciliation agent. It ingests expense statements, applies deterministic matching rules, pauses for human approval, and writes an append-only ledger with a monthly expense report.
+
+This is not a money-moving or advice-giving system. Report notes are observations from approved rows.
+
+## What Phase 1 does
+
+- Parses Alipay, WeChat Pay, Bank of China, Hang Seng, credit-card CSVs, and text receipts
+- Converts HKD, CNY, and USD with stored FX rates and source dates
+- Classifies duplicates, transfers, installments, and new spend with Python `Decimal` rules
+- Uses merchant embeddings only as a secondary note, never for amounts
+- Requires a human decision before ledger writes, except the explicit October sample-baseline rule
+- Ignores a re-uploaded file with the same SHA-256
+- Exports a Markdown packet and ledger CSV
+
+Phase 2 wealth tracking is not implemented yet.
+
+## Run locally
+
+PostgreSQL 16 with the `vector` extension is required.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python scripts/generate_samples.py
+export DATABASE_URL=postgresql://financial:financial@127.0.0.1:5432/financial
+streamlit run ui/app.py
+```
+
+Open the Streamlit URL, load the October baseline, then load the November sample statements. Review the approval queue and submit decisions. The monthly report appears after posting.
+
+Optional structured extraction for unstructured files:
+
+```bash
+export LLM_API_KEY=...
+export LLM_BASE_URL=https://api.x.ai/v1
+export LLM_MODEL=grok-3
+```
+
+Without a key, known CSV layouts and text PDFs still parse locally.
+
+## Tests
+
+```bash
+pytest
+```
+
+## Layout
+
+- `core/graph.py` — LangGraph flow with `interrupt_before` on human review
+- `core/rules.py` — deterministic matching
+- `db/schema.sql` — multi-tenant event log, proposals, ledger, corrections, audit
+- `ui/app.py` — approval cards and reports
+- `samples/` — October baseline and November statements

@@ -1,0 +1,4 @@
+transaction_date,description,amount,currency,account,transaction_id
+2026-10-16,NETFLIX.COM,-78.00,HKD,Hang Seng Credit Card,CC-OCT-001
+2026-10-20,PURE FITNESS,-580.00,HKD,Hang Seng Credit Card,CC-OCT-002
+2026-10-22,CAFE BAKEHOUSE,-64.00,HKD,Hang Seng Credit Card,CC-OCT-003

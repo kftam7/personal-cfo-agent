@@ -1,0 +1,17 @@
+[server]
+headless = true
+port = 43127
+address = "127.0.0.1"
+enableCORS = false
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#1f4d45"
+backgroundColor = "#f4f1ea"
+secondaryBackgroundColor = "#fffdf8"
+textColor = "#1c2421"
+font = "sans serif"

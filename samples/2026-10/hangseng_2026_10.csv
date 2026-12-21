@@ -1,0 +1,5 @@
+date,description,withdrawal,deposit,currency,account,transaction_id
+2026-10-01,SALARY CREDIT,,45000.00,HKD,Hang Seng,HS-OCT-001
+2026-10-08,PARKNSHOP,412.40,,HKD,Hang Seng,HS-OCT-002
+2026-10-18,MTR TOP UP OCTOPUS,180.00,,HKD,Hang Seng,HS-OCT-003
+2026-10-25,RENT PAYMENT,18000.00,,HKD,Hang Seng,HS-OCT-004

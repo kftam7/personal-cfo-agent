@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+.env
+uploads/
+exports/
+.pglite/
+*.log
+.DS_Store
