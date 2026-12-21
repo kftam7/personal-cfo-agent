@@ -12,6 +12,7 @@ from core.config import DEMO_BASELINE_RULE, SAMPLES_DIR, llm_api_key
 from core.graph import resume_run, start_run
 from core.pipeline import suggested_decision
 from core.uploads import save_upload
+from core.viewer import verified_viewer
 from db import repository
 from phase1.report import build_monthly_report
 
@@ -45,16 +46,26 @@ def boot_or_error() -> tuple[dict | None, HTMLResponse | None]:
 
 def same_origin_write(request: Request) -> bool:
     site = request.headers.get("sec-fetch-site")
-    if site is None:
-        return True
-    return site in {"same-origin", "none"}
+    if site is not None:
+        return site in {"same-origin", "none"}
+    origin = request.headers.get("origin")
+    return bool(origin) and origin.lower() != "null"
 
 
 @app.middleware("http")
 async def guard_writes(request: Request, call_next):
+    viewer = verified_viewer(dict(request.headers))
+    if not viewer.get("verified"):
+        denied = HTMLResponse("Sign in to open Ledger Desk.", status_code=401)
+        denied.headers["Cache-Control"] = "private, no-store"
+        return denied
     if request.method not in {"GET", "HEAD", "OPTIONS"} and not same_origin_write(request):
-        return HTMLResponse("This form can only be submitted from Ledger Desk.", status_code=403)
-    return await call_next(request)
+        refused = HTMLResponse("This form can only be submitted from Ledger Desk.", status_code=403)
+        refused.headers["Cache-Control"] = "private, no-store"
+        return refused
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def page(title: str, body: str, pending_count: int, notice: str = "") -> HTMLResponse:
