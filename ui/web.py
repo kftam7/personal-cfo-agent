@@ -54,7 +54,10 @@ def same_origin_write(request: Request) -> bool:
 
 @app.middleware("http")
 async def guard_writes(request: Request, call_next):
-    viewer = verified_viewer(dict(request.headers))
+    try:
+        viewer = verified_viewer(dict(request.headers))
+    except Exception:
+        viewer = {"verified": False, "reason": "identity_check_failed"}
     if not viewer.get("verified"):
         denied = HTMLResponse("Sign in to open Ledger Desk.", status_code=401)
         denied.headers["Cache-Control"] = "private, no-store"
