@@ -4,8 +4,19 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from core.money import abs_money, cents
+from core.money import abs_money, cents, money
 from core.rules import spending_spikes
+
+
+def _expense_amount(row: dict) -> Decimal:
+    """Debits increase spend. Refunds reduce it. Other credits are not expenses."""
+    amount = money(row["amount_base"])
+    if amount < 0:
+        return -amount
+    blob = f"{row.get('description', '')} {row.get('merchant_normalized', '')}"
+    if amount > 0 and "退款" in blob:
+        return -amount
+    return Decimal("0")
 
 
 def build_monthly_report(entries: list[dict], prior_entries: list[dict], year: int, month: int) -> dict:
@@ -13,11 +24,11 @@ def build_monthly_report(entries: list[dict], prior_entries: list[dict], year: i
     excluded = [row for row in entries if not row["include_in_expenses"]]
     by_category: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     for row in expenses:
-        by_category[row["category"]] += abs_money(row["amount_base"])
+        by_category[row["category"]] += _expense_amount(row)
     prior_by_category: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     for row in prior_entries:
         if row["include_in_expenses"]:
-            prior_by_category[row["category"]] += abs_money(row["amount_base"])
+            prior_by_category[row["category"]] += _expense_amount(row)
 
     total = sum(by_category.values(), Decimal("0"))
     prior_total = sum(prior_by_category.values(), Decimal("0"))

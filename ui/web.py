@@ -133,8 +133,8 @@ def ingest_page(request: Request) -> HTMLResponse:
     </div>
     <form class="card" method="post" action="/upload" enctype="multipart/form-data">
       <h2>Upload statements</h2>
-      <p>CSV, PDF, or receipt image, up to 5 MB each. Re-uploading the same bytes is ignored.</p>
-      <input type="file" name="files" multiple accept=".csv,.pdf,.png,.jpg,.jpeg">
+      <p>CSV, WeChat Excel, PDF, or receipt image, up to 5 MB each. Re-uploading the same bytes is ignored.</p>
+      <input type="file" name="files" multiple accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg">
       {llm}
       <p><button type="submit">Parse uploaded files</button></p>
     </form>

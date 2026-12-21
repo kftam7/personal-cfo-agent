@@ -27,12 +27,13 @@ ALIASES = {
     "瑞幸": "luckin",
 }
 
-TRANSFER_HINTS = ("transfer", "top up", "top-up", "充值", "转账", "轉賬", "wallet top")
+TRANSFER_HINTS = ("transfer", "top up", "top-up", "充值", "转账", "轉賬", "wallet top", "提现", "withdrawal")
 INSTALLMENT_RE = re.compile(r"(installment|分期)\s*(\d+)\s*/\s*(\d+)", re.I)
 
 
 def normalize_merchant(raw: str) -> str:
-    text = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", " ", raw.lower()).strip()
+    stripped = re.sub(r"^(财付通|支付宝|微信支付)[-—\s]*", "", raw.strip(), flags=re.I)
+    text = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]+", " ", stripped.lower()).strip()
     text = re.sub(r"\s+", " ", text)
     for needle, canonical in ALIASES.items():
         if needle in text:
@@ -94,7 +95,9 @@ def classify_records(
         item["classification_reason"] = "No duplicate, transfer, or installment rule matched."
 
     _mark_transfers(classified)
+    _mark_wallet_funding(classified)
     _mark_duplicates(classified, history, rag_scores)
+    _mark_stated_movements(classified)
     _mark_installments(classified)
     _mark_income(classified)
     _flag_price_hikes(classified, history)
@@ -178,7 +181,14 @@ def _mark_duplicates(
         for right in pool:
             if right.get("source_row_key") == left.get("source_row_key"):
                 continue
-            if right.get("classification") == "transfer":
+            if right.get("classification") in {"transfer", "duplicate"}:
+                continue
+            # Two charges on the same account can share a merchant and amount without being the same payment.
+            if (
+                not right.get("from_history")
+                and left.get("source_kind") == right.get("source_kind")
+                and left.get("account") == right.get("account")
+            ):
                 continue
             if not amounts_match(abs_money(left["amount_base"]), abs_money(right["amount_base"])):
                 continue
@@ -208,6 +218,69 @@ def _mark_duplicates(
                 {"kind": "duplicate", "matched": other["source_row_key"], "similarity": str(score)}
             ]
             break
+
+
+def _wallet_channel(item: dict) -> str:
+    blob = f"{item.get('merchant_raw', '')} {item.get('description', '')} {item.get('payment_method', '')}"
+    if item.get("source_kind") == "wechat" or "财付通" in blob or "微信" in blob:
+        return "wechat"
+    if item.get("source_kind") == "alipay" or "支付宝" in blob:
+        return "alipay"
+    return ""
+
+
+def _mark_wallet_funding(records: list[dict]) -> None:
+    """A bank card charge that funded a wallet payment is the same spend as the wallet row."""
+    wallets = [item for item in records if item.get("source_kind") in {"wechat", "alipay"}]
+    for bank in records:
+        if bank.get("source_kind") not in {"boc", "hangseng"}:
+            continue
+        if bank.get("classification") == "transfer":
+            continue
+        channel = _wallet_channel(bank)
+        if channel not in {"wechat", "alipay"}:
+            continue
+        for wallet in wallets:
+            if wallet.get("classification") == "transfer":
+                continue
+            if _wallet_channel(wallet) != channel:
+                continue
+            if wallet.get("currency") != bank.get("currency"):
+                continue
+            if not amounts_match(abs_money(wallet["amount"]), abs_money(bank["amount"])):
+                continue
+            if (money(wallet["amount"]) > 0) != (money(bank["amount"]) > 0):
+                continue
+            if not within_hours(wallet["occurred_at"], bank["occurred_at"], 36):
+                continue
+            bank["classification"] = "duplicate"
+            bank["matched_key"] = wallet["source_row_key"]
+            bank["classification_reason"] = (
+                f"Bank row funded a {channel} payment of {abs_money(bank['amount'])} {bank['currency']} "
+                f"already listed in {wallet.get('citation', wallet['source_row_key'])}."
+            )
+            bank["flags"] = list(bank.get("flags") or []) + [
+                {"kind": "duplicate", "matched": wallet["source_row_key"], "reason": "wallet-funding"}
+            ]
+            break
+
+
+def _own_account_movement(item: dict) -> bool:
+    blob = f"{item.get('description', '')} {item.get('merchant_raw', '')}".lower()
+    hints = ("提现", "e-banking pymt", "payment - thank you", "cr to", "wo transfer", "wise payments", "top up", "top-up")
+    return any(hint in blob for hint in hints)
+
+
+def _mark_stated_movements(records: list[dict]) -> None:
+    for item in records:
+        if item["classification"] != "new":
+            continue
+        if item.get("category") == "transfer" and _own_account_movement(item):
+            item["classification"] = "transfer"
+            item["classification_reason"] = "Statement labels this row as an own-account movement."
+        elif item.get("category") == "income" and money(item["amount"]) > 0:
+            item["classification"] = "income"
+            item["classification_reason"] = "Credit categorized as income; excluded from expense totals."
 
 
 def _mark_installments(records: list[dict]) -> None:

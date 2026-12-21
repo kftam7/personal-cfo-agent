@@ -97,7 +97,7 @@ def main() -> None:
 
 def render_ingest(tenant_id: str) -> None:
     st.subheader("Bring in statements")
-    st.write("Upload Alipay, WeChat Pay, Bank of China, Hang Seng, credit-card, or receipt files. Re-uploading the same bytes is ignored.")
+    st.write("Upload Alipay, WeChat Pay, Bank of China, Hang Seng, credit-card, mortgage, or receipt files. Re-uploading the same bytes is ignored.")
     left, right = st.columns(2)
     with left:
         if st.button("Load October baseline", use_container_width=True):
@@ -111,8 +111,8 @@ def render_ingest(tenant_id: str) -> None:
             st.success(f"{len(result['pending'])} cards are waiting in the approval queue.")
     with right:
         uploads = st.file_uploader(
-            "Or upload your own CSV, PDF, or receipt image (5 MB each)",
-            type=["csv", "pdf", "png", "jpg", "jpeg"],
+            "Or upload your own CSV, Excel, PDF, or receipt image (5 MB each)",
+            type=["csv", "xlsx", "pdf", "png", "jpg", "jpeg"],
             accept_multiple_files=True,
         )
         allow_llm = False

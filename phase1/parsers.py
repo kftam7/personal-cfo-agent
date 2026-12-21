@@ -7,27 +7,53 @@ from datetime import datetime
 from pathlib import Path
 
 from dateutil import parser as dateparser
-from pypdf import PdfReader
 
 from core.money import money
 from core.rules import normalize_merchant
 from phase1.categories import categorize
+from phase1.statements import (
+    decode_statement_bytes,
+    extract_pdf_text,
+    looks_like_alipay_export,
+    looks_like_wechat_export,
+    parse_alipay_csv,
+    parse_boc_text,
+    parse_credit_card_text,
+    parse_hangseng_text,
+    parse_mortgage_advice,
+    parse_wechat_xlsx,
+)
 
 
 def detect_source_kind(filename: str, text: str = "") -> str:
     name = filename.lower()
-    blob = f"{name} {text[:400].lower()}"
+    blob = f"{name} {text[:800].lower()}"
     if "receipt" in blob or "收据" in blob:
         return "receipt"
+    if "mortgage" in name or "按揭" in blob or "repayment advice" in blob:
+        return "mortgage"
     if "alipay" in blob or "支付宝" in blob:
         return "alipay"
-    if "wechat" in blob or "微信" in blob:
+    if "wechat" in blob or "weixin" in name or "微信" in blob:
         return "wechat"
-    if "credit" in blob or "信用卡" in blob or "credit_card" in name:
+    if (
+        "credit_card" in name
+        or name.startswith("creditcard")
+        or "信用卡" in blob
+        or "card centre" in blob
+        or "new activity" in blob
+    ):
         return "credit_card"
-    if "hangseng" in name or "hang seng" in blob or "恒生" in blob:
+    if (
+        "hangseng" in name
+        or name.startswith("hsb")
+        or "hang seng" in blob
+        or "恒生" in blob
+        or "transaction history" in blob
+        or "integrated account" in blob
+    ):
         return "hangseng"
-    if "boc" in blob or "中银" in blob or "bank of china" in blob:
+    if "boc" in blob or "中银" in blob or "中国银行" in blob or "bank of china" in blob:
         return "boc"
     return "generic"
 
@@ -37,15 +63,28 @@ def parse_file(path: Path, source_kind: str | None = None) -> list[dict]:
     raw = path.read_bytes()
     kind = source_kind or detect_source_kind(path.name)
     if suffix == ".csv":
-        text = raw.decode("utf-8-sig")
+        text = decode_statement_bytes(raw)
         kind = source_kind or detect_source_kind(path.name, text)
+        if looks_like_alipay_export(text):
+            return _require_rows(parse_alipay_csv(text, path.name), path.name)
         return parse_csv(text, path.name, kind)
+    if suffix == ".xlsx":
+        return _require_rows(parse_wechat_xlsx(path), path.name)
     if suffix == ".pdf":
         text = extract_pdf_text(raw)
         kind = source_kind or detect_source_kind(path.name, text)
         if kind == "receipt":
             return [parse_receipt_text(text, path.name)]
-        return parse_statement_text(text, path.name, kind)
+        if kind == "boc" or "中国银行交易流水" in text:
+            return _require_rows(parse_boc_text(text, path.name), path.name)
+        if kind == "credit_card" or "NEW ACTIVITY" in text:
+            return _require_rows(parse_credit_card_text(text, path.name), path.name)
+        if kind == "mortgage" or "instalment amount" in text.lower() or "还款通知" in text:
+            return _require_rows(parse_mortgage_advice(text, path.name), path.name)
+        if kind == "hangseng" or "TRANSACTION HISTORY" in text:
+            return _require_rows(parse_hangseng_text(text, path.name), path.name)
+        rows = parse_statement_text(text, path.name, kind)
+        return rows
     if suffix in {".png", ".jpg", ".jpeg", ".webp"}:
         return [
             {
@@ -67,16 +106,14 @@ def parse_file(path: Path, source_kind: str | None = None) -> list[dict]:
     raise ValueError(f"Unsupported file type: {path.name}")
 
 
-def extract_pdf_text(raw: bytes) -> str:
-    reader = PdfReader(io.BytesIO(raw))
-    pages = []
-    for index, page in enumerate(reader.pages, start=1):
-        pages.append(f"[page {index}]\n{page.extract_text() or ''}")
-    return "\n".join(pages)
-
-
 def parse_csv(text: str, filename: str, source_kind: str) -> list[dict]:
-    reader = csv.DictReader(io.StringIO(text))
+    sample = "\n".join(line for line in text.splitlines() if line.strip() and not line.startswith("#"))
+    if looks_like_wechat_export(sample):
+        table = list(csv.reader(io.StringIO(sample)))
+        from phase1.statements import parse_wechat_table
+
+        return _require_rows(parse_wechat_table(table, filename), filename)
+    reader = csv.DictReader(io.StringIO(sample))
     if not reader.fieldnames:
         raise ValueError(f"{filename} has no header row")
     rows = []
@@ -87,8 +124,14 @@ def parse_csv(text: str, filename: str, source_kind: str) -> list[dict]:
     return rows
 
 
+def _require_rows(rows: list[dict], filename: str) -> list[dict]:
+    if not rows:
+        raise ValueError(f"No transactions could be read from {filename}")
+    return rows
+
+
 def _get(row: dict, *names: str) -> str:
-    lowered = { (key or "").strip().lower(): (value or "").strip() for key, value in row.items() }
+    lowered = {(key or "").strip().lower(): (value or "").strip() for key, value in row.items()}
     for name in names:
         if name.lower() in lowered and lowered[name.lower()]:
             return lowered[name.lower()]
@@ -96,8 +139,8 @@ def _get(row: dict, *names: str) -> str:
 
 
 def _row_from_mapping(row: dict, filename: str, line: int, source_kind: str) -> dict | None:
-    when = _get(row, "transaction_time", "交易时间", "date", "交易日期", "transaction date", "transaction_date", "posting date")
-    merchant = _get(row, "merchant", "交易对方", "counterparty", "description", "摘要", "商品说明", "商品")
+    when = _get(row, "transaction_time", "交易时间", "date", "交易日期", "transaction date", "transaction_date", "posting date", "发生时间")
+    merchant = _get(row, "merchant", "交易对方", "counterparty", "description", "摘要", "商品说明", "商品", "商品名称")
     description = _get(row, "description", "商品说明", "商品", "摘要", "交易类型", "transaction type") or merchant
     currency = (_get(row, "currency", "币种", "货币") or _default_currency(source_kind)).upper()
     direction_raw = _get(row, "direction", "收/支", "收支")
@@ -198,7 +241,7 @@ def parse_statement_text(text: str, filename: str, source_kind: str) -> list[dic
 
 def _default_currency(source_kind: str) -> str:
     if source_kind in {"alipay", "wechat", "boc"}:
-        return "CNY" if source_kind != "wechat" else "HKD"
+        return "CNY"
     return "HKD"
 
 
@@ -209,6 +252,7 @@ def _default_account(source_kind: str) -> str:
         "boc": "Bank of China",
         "hangseng": "Hang Seng",
         "credit_card": "Hang Seng Credit Card",
+        "mortgage": "Hang Seng Mortgage",
         "receipt": "receipt",
     }.get(source_kind, "Imported")
 

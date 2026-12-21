@@ -6,7 +6,7 @@ This is not a money-moving or advice-giving system. Report notes are observation
 
 ## What Phase 1 does
 
-- Parses Alipay, WeChat Pay, Bank of China, Hang Seng, credit-card CSVs, and text receipts
+- Parses Alipay CSV exports, WeChat Pay Excel bills, Bank of China PDFs, Hang Seng statements, Hang Seng credit-card PDFs, mortgage repayment advice, sample CSVs, and text receipts
 - Converts HKD, CNY, and USD with stored FX rates and source dates
 - Classifies duplicates, transfers, installments, and new spend with Python `Decimal` rules
 - Uses merchant embeddings only as a secondary note, never for amounts
@@ -39,7 +39,7 @@ export LLM_BASE_URL=https://api.x.ai/v1
 export LLM_MODEL=grok-3
 ```
 
-Without a key, known CSV layouts and text PDFs still parse locally. Uploads are limited to 5 MB, and only the base filename is kept. Model extraction runs only when a key is set and you opt in on the Ingest page, because that step sends unread file text to the configured provider.
+Without a key, the official Alipay, WeChat, Bank of China, Hang Seng, and credit-card layouts parse locally. A scanned mortgage advice needs `poppler-utils`, `tesseract-ocr`, and `tesseract-ocr-chi-tra`. Uploads are limited to 5 MB, and only the base filename is kept. Wallet payments that also appear as Bank of China card charges are marked as duplicates for review. Model extraction runs only when a key is set and you opt in on the Ingest page, because that step sends unread file text to the configured provider.
 
 ## Tests
 
