@@ -460,5 +460,7 @@ def _jsonable(value: Any) -> Any:
 
 
 def ensure_dirs() -> None:
-    (ROOT / "uploads").mkdir(exist_ok=True)
-    (ROOT / "exports").mkdir(exist_ok=True)
+    from core.config import EXPORT_DIR, UPLOAD_DIR
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)

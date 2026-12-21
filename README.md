@@ -26,10 +26,10 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python scripts/generate_samples.py
 export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
-streamlit run ui/app.py
+uvicorn main:app --host 127.0.0.1 --port 43127
 ```
 
-Open the Streamlit URL, load the October baseline, then load the November sample statements. Review the approval queue and submit decisions. The monthly report appears after posting.
+The same approval flow is also available with `streamlit run ui/app.py`. Open the app, load the October baseline, then load the November sample statements. Review the approval queue and submit decisions. The monthly report appears after posting.
 
 Optional structured extraction for unstructured files:
 
@@ -52,5 +52,6 @@ pytest
 - `core/graph.py` — LangGraph flow with `interrupt_before` on human review
 - `core/rules.py` — deterministic matching
 - `db/schema.sql` — multi-tenant event log, proposals, ledger, corrections, audit
-- `ui/app.py` — approval cards and reports
+- `main.py` — web entrypoint for the approval cards and reports
+- `ui/app.py` — optional Streamlit view of the same flow
 - `samples/` — October baseline and November statements

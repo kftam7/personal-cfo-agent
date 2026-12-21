@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES_DIR = ROOT / "samples"
-UPLOAD_DIR = ROOT / "uploads"
-EXPORT_DIR = ROOT / "exports"
+UPLOAD_DIR = Path(tempfile.gettempdir()) / "ledger-desk-uploads"
+EXPORT_DIR = Path(tempfile.gettempdir()) / "ledger-desk-exports"
 
 DEFAULT_TENANT_SLUG = "personal"
 BASE_CURRENCY = "HKD"
