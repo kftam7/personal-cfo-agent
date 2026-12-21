@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from core.config import MAX_UPLOAD_BYTES
 from core.rules import classify_records, merchant_similarity
 from core.tools.extraction import extract_path
 from db import repository
@@ -18,7 +19,13 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def ingest_files(tenant_id: str, run_id: str, paths: list[Path], actor: str) -> tuple[list[dict], list[dict]]:
+def ingest_files(
+    tenant_id: str,
+    run_id: str,
+    paths: list[Path],
+    actor: str,
+    allow_llm: bool = False,
+) -> tuple[list[dict], list[dict]]:
     extracted: list[dict] = []
     skipped: list[dict] = []
     with repository.connect() as conn:
@@ -44,7 +51,9 @@ def ingest_files(tenant_id: str, run_id: str, paths: list[Path], actor: str) -> 
                 actor,
             )
             repository.audit(conn, tenant_id, "file_ingested", "source_file", source["id"], actor, {"filename": path.name})
-            for row in extract_path(path):
+            if path.stat().st_size > MAX_UPLOAD_BYTES:
+                raise ValueError(f"{path.name} is larger than 5 MB")
+            for row in extract_path(path, allow_llm=allow_llm):
                 row["source_file_id"] = source["id"]
                 row["source_kind"] = row.get("source_kind") or kind
                 extracted.append(row)

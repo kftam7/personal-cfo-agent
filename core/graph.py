@@ -41,7 +41,7 @@ def get_graph():
     return _GRAPH
 
 
-def start_run(file_paths: list[str], actor: str = "user") -> dict:
+def start_run(file_paths: list[str], actor: str = "user", allow_llm: bool = False) -> dict:
     repository.init_db()
     tenant = repository.get_tenant()
     run = repository.create_run(str(tenant["id"]), {"file_paths": file_paths})
@@ -52,6 +52,7 @@ def start_run(file_paths: list[str], actor: str = "user") -> dict:
         "run_id": run_id,
         "actor": actor,
         "file_paths": file_paths,
+        "allow_llm": allow_llm,
         "decisions": {},
         "errors": [],
     }
@@ -93,6 +94,8 @@ def resume_run(run_id: str, decisions: dict[str, str], actor: str = "user") -> d
 
 
 def new_upload_path(filename: str) -> Path:
+    from core.uploads import safe_upload_name
+
     repository.ensure_dirs()
-    safe = Path(filename).name
+    safe = safe_upload_name(filename)
     return Path("uploads") / f"{uuid4().hex}_{safe}"

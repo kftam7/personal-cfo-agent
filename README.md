@@ -25,7 +25,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python scripts/generate_samples.py
-export DATABASE_URL=postgresql://financial:financial@127.0.0.1:5432/financial
+export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
 streamlit run ui/app.py
 ```
 
@@ -39,7 +39,7 @@ export LLM_BASE_URL=https://api.x.ai/v1
 export LLM_MODEL=grok-3
 ```
 
-Without a key, known CSV layouts and text PDFs still parse locally.
+Without a key, known CSV layouts and text PDFs still parse locally. Uploads are limited to 5 MB, and only the base filename is kept. Model extraction runs only when a key is set and you opt in on the Ingest page, because that step sends unread file text to the configured provider.
 
 ## Tests
 

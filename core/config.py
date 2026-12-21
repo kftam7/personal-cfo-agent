@@ -8,10 +8,11 @@ SAMPLES_DIR = ROOT / "samples"
 UPLOAD_DIR = ROOT / "uploads"
 EXPORT_DIR = ROOT / "exports"
 
-DEFAULT_DATABASE_URL = "postgresql://financial:financial@127.0.0.1:5432/financial"
 DEFAULT_TENANT_SLUG = "personal"
 BASE_CURRENCY = "HKD"
 EMBEDDING_DIM = 384
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+ALLOWED_UPLOAD_SUFFIXES = {".csv", ".pdf", ".png", ".jpg", ".jpeg"}
 
 # Explicit auto-approve rule used only to load the October sample baseline
 # so November price-hike and trend checks have history. Ledger posts from
@@ -20,7 +21,10 @@ DEMO_BASELINE_RULE = "demo_baseline_history"
 
 
 def database_url() -> str:
-    return os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL).strip() or DEFAULT_DATABASE_URL
+    value = os.environ.get("DATABASE_URL", "").strip()
+    if not value:
+        raise RuntimeError("DATABASE_URL is not set")
+    return value
 
 
 def llm_api_key() -> str:

@@ -8,6 +8,7 @@ class ReconciliationState(TypedDict, total=False):
     run_id: str
     actor: str
     file_paths: list[str]
+    allow_llm: bool
     skipped_files: list[dict[str, Any]]
     extracted: list[dict[str, Any]]
     proposals: list[dict[str, Any]]

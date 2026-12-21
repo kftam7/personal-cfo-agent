@@ -20,11 +20,11 @@ class ExtractedTransaction(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
-def extract_path(path: Path) -> list[dict]:
+def extract_path(path: Path, allow_llm: bool = False) -> list[dict]:
     rows = parse_file(path)
     if rows and not any(row.get("needs_llm") for row in rows):
         return rows
-    if llm_api_key():
+    if allow_llm and llm_api_key():
         extracted = extract_with_llm(path)
         if extracted:
             return extracted

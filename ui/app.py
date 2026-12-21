@@ -15,6 +15,7 @@ from core.config import DEMO_BASELINE_RULE, SAMPLES_DIR, llm_api_key
 from core.graph import resume_run, start_run
 from core.money import cents
 from core.pipeline import suggested_decision
+from core.uploads import save_upload
 from db import repository
 from phase1.report import build_monthly_report
 
@@ -56,15 +57,23 @@ def load_sample_baseline(tenant_id: str) -> str:
 
 
 def main() -> None:
-    tenant = boot()
+    try:
+        tenant = boot()
+    except RuntimeError as exc:
+        st.error(str(exc))
+        return
     tenant_id = str(tenant["id"])
     st.title("Ledger Desk")
     st.caption("Phase 1 expense reconciliation. Statements are parsed, checked by rules, and written to the ledger only after you approve them.")
 
     if llm_api_key():
-        st.info("Structured extraction can call the configured OpenAI-compatible model. Amounts are still calculated in Python.")
+        st.info(
+            "A model key is configured. Known statement layouts still parse locally. "
+            "If you allow it on the Ingest page, text from a file the local parser cannot read is sent to that model provider for extraction. "
+            "Amounts are still calculated in Python."
+        )
     else:
-        st.info("No LLM API key is set. Sample CSVs and text PDFs are parsed locally. Add a key later for unstructured files.")
+        st.info("No LLM API key is set. Sample CSVs and text PDFs are parsed locally. Statement text stays in this app.")
 
     page = st.sidebar.radio(
         "Workspace",
@@ -102,19 +111,27 @@ def render_ingest(tenant_id: str) -> None:
             st.success(f"{len(result['pending'])} cards are waiting in the approval queue.")
     with right:
         uploads = st.file_uploader(
-            "Or upload your own CSV, PDF, or receipt image",
+            "Or upload your own CSV, PDF, or receipt image (5 MB each)",
             type=["csv", "pdf", "png", "jpg", "jpeg"],
             accept_multiple_files=True,
         )
+        allow_llm = False
+        if llm_api_key():
+            allow_llm = st.checkbox(
+                "Send text from files the local parser cannot read to the configured model provider",
+                value=False,
+            )
         if st.button("Parse uploaded files", use_container_width=True, disabled=not uploads):
             saved = []
-            for upload in uploads:
-                target = ROOT / "uploads" / upload.name
-                target.write_bytes(upload.getbuffer())
-                saved.append(str(target))
-            result = start_run(saved, actor="user")
-            st.session_state["run_id"] = result["run_id"]
-            st.success(f"Parsed {len(saved)} file(s). {len(result['pending'])} cards need a decision.")
+            try:
+                for upload in uploads:
+                    saved.append(str(save_upload(upload.name, bytes(upload.getbuffer()))))
+                result = start_run(saved, actor="user", allow_llm=allow_llm)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["run_id"] = result["run_id"]
+                st.success(f"Parsed {len(saved)} file(s). {len(result['pending'])} cards need a decision.")
 
     st.markdown("#### What the sample month contains")
     st.write(

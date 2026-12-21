@@ -4,6 +4,7 @@ port = 43127
 address = "127.0.0.1"
 enableCORS = false
 enableXsrfProtection = true
+maxUploadSize = 5
 
 [browser]
 gatherUsageStats = false
