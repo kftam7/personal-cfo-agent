@@ -23,7 +23,7 @@ PostgreSQL 16 is required. The `vector` extension is used when the database allo
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python scripts/generate_samples.py
 export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
 uvicorn main:app --host 127.0.0.1 --port 43127
@@ -46,6 +46,8 @@ Without a key, the official Alipay, WeChat, Bank of China, Hang Seng, and credit
 ```bash
 pytest
 ```
+
+`requirements.txt` is the hosted app. Streamlit, sample-receipt generation, and tests use `requirements-dev.txt`.
 
 ## Layout
 

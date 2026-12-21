@@ -76,10 +76,18 @@ def ocr_pdf(raw: bytes) -> str:
 def _ocr_engine():
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
-        from rapidocr_onnxruntime import RapidOCR
+        from rapidocr import RapidOCR
 
         _OCR_ENGINE = RapidOCR()
     return _OCR_ENGINE
+
+
+def _ocr_lines(output) -> list[str]:
+    texts = getattr(output, "txts", None)
+    if texts is not None:
+        return [text for text in texts if text]
+    result = output[0] if isinstance(output, tuple) else output
+    return [item[1] for item in (result or []) if item and len(item) > 1 and item[1]]
 
 
 def _ocr_pdf_with_python(raw: bytes) -> str:
@@ -95,8 +103,7 @@ def _ocr_pdf_with_python(raw: bytes) -> str:
         engine = _ocr_engine()
         for index in range(page_count):
             image = pdf[index].render(scale=200 / 72).to_pil()
-            result, _elapsed = engine(image)
-            lines = [item[1] for item in (result or []) if item and item[1]]
+            lines = _ocr_lines(engine(image))
             pages.append(f"[page {index + 1}]\n" + "\n".join(lines))
     finally:
         pdf.close()
