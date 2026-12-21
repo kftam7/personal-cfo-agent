@@ -13,6 +13,8 @@ httpx==0.29.0
 pytest==9.2.0
 pillow==13.0.0
 openpyxl==3.1.5
+pypdfium2==5.15.2
+rapidocr-onnxruntime==1.4.4
 fastapi==0.165.0
 uvicorn==0.40.0
 python-multipart==0.0.20

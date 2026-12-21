@@ -133,6 +133,21 @@ Integrated Account Current
     assert detect_source_kind("HSB_expenses.pdf", "Credit Cards\nTRANSACTION HISTORY") == "hangseng"
 
 
+def test_mortgage_advice_reads_ocr_text_with_split_labels():
+    text = """
+Date日期:19Nov2026
+Nextinstalmentduedate
+: 19 Dec 2026
+Next instalment amount
+:HKD11,463.70
+Scheduleoutstandingbalance on19Nov2026
+:HKD2,447,674.48
+"""
+    rows = parse_mortgage_advice(text, "mortgage.pdf")
+    assert rows[0]["amount"] == Decimal("-11463.7000")
+    assert rows[0]["occurred_at"] == datetime(2026, 12, 19)
+
+
 def test_mortgage_advice_uses_next_instalment_not_balance():
     text = """
 Date : 19 Nov 2026

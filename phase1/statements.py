@@ -60,17 +60,59 @@ def extract_pdf_text(raw: bytes) -> str:
     return ocr or text
 
 
+_OCR_ENGINE = None
+MAX_OCR_PAGES = 8
+
+
 def ocr_pdf(raw: bytes) -> str:
-    if not shutil.which("pdftoppm") or not shutil.which("tesseract"):
-        raise ValueError(
-            "This PDF has no readable text. Install poppler-utils and tesseract-ocr, then upload it again."
-        )
+    try:
+        return _ocr_pdf_with_python(raw)
+    except Exception as python_error:
+        if shutil.which("pdftoppm") and shutil.which("tesseract"):
+            return _ocr_pdf_with_tesseract(raw)
+        raise ValueError("This PDF is a scan, and its text could not be read.") from python_error
+
+
+def _ocr_engine():
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _ocr_pdf_with_python(raw: bytes) -> str:
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(raw)
+    except Exception:
+        pdf = pdfium.PdfDocument(raw, password="")
+    pages = []
+    try:
+        page_count = min(len(pdf), MAX_OCR_PAGES)
+        engine = _ocr_engine()
+        for index in range(page_count):
+            image = pdf[index].render(scale=200 / 72).to_pil()
+            result, _elapsed = engine(image)
+            lines = [item[1] for item in (result or []) if item and item[1]]
+            pages.append(f"[page {index + 1}]\n" + "\n".join(lines))
+    finally:
+        pdf.close()
+    text = "\n".join(pages)
+    if len(re.sub(r"\[page \d+\]", "", text).strip()) < 20:
+        raise ValueError("Scan OCR returned no text")
+    return text
+
+
+def _ocr_pdf_with_tesseract(raw: bytes) -> str:
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "statement.pdf"
         source.write_bytes(raw)
         prefix = Path(folder) / "page"
         subprocess.run(
-            ["pdftoppm", "-png", "-r", "200", str(source), str(prefix)],
+            ["pdftoppm", "-png", "-r", "200", "-f", "1", "-l", str(MAX_OCR_PAGES), str(source), str(prefix)],
             check=True,
             capture_output=True,
         )
@@ -384,13 +426,21 @@ def parse_hangseng_text(text: str, filename: str) -> list[dict]:
 
 
 def parse_mortgage_advice(text: str, filename: str) -> list[dict]:
-    amount_match = re.search(r"Next instalment amount\s*:?\s*HKD\s*([0-9,.\s]+)", text, re.I)
-    due_match = re.search(r"Next instalment due date\s*:?\s*([0-9]{1,3}\s+[A-Za-z]{3}\s+\d{4})", text, re.I)
+    amount_match = re.search(r"Next\s*instalment\s*amount\s*:?\s*HKD\s*([0-9,.\s]+)", text, re.I)
+    due_match = re.search(
+        r"Next\s*instalment\s*due\s*date\s*:?\s*([0-9]{1,3}\s*[A-Za-z]{3}\s*\d{4})",
+        text,
+        re.I,
+    )
     if not amount_match or not due_match:
         raise ValueError(f"{filename} looks like a mortgage advice, but the next instalment could not be read")
     amount = -abs(money(_normalize_ocr_number(amount_match.group(1))))
     due = _parse_ocr_day_month(due_match.group(1))
-    balance_match = re.search(r"outstanding balance on\s+([0-9]{1,2}\s+[A-Za-z]{3}\s+\d{4})\s*:?\s*HKD\s*([0-9,.\s]+)", text, re.I)
+    balance_match = re.search(
+        r"outstanding\s*balance\s*on\s*([0-9]{1,2}\s*[A-Za-z]{3}\s*\d{4})\s*:?\s*HKD\s*([0-9,.\s]+)",
+        text,
+        re.I,
+    )
     balance_note = ""
     if balance_match:
         balance_note = f" Outstanding balance on {balance_match.group(1)} was HKD {_normalize_ocr_number(balance_match.group(2))} and is not an expense."
@@ -568,7 +618,7 @@ def _normalize_ocr_number(value: str) -> str:
 
 
 def _parse_ocr_day_month(value: str) -> datetime:
-    match = re.search(r"(\d{1,3})\s+([A-Za-z]{3})\s+(\d{4})", value)
+    match = re.search(r"(\d{1,3})\s*([A-Za-z]{3})\s*(\d{4})", value)
     if not match:
         raise ValueError(f"Could not read date {value}")
     day = int(match.group(1))

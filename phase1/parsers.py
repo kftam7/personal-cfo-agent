@@ -79,7 +79,7 @@ def parse_file(path: Path, source_kind: str | None = None) -> list[dict]:
             return _require_rows(parse_boc_text(text, path.name), path.name)
         if kind == "credit_card" or "NEW ACTIVITY" in text:
             return _require_rows(parse_credit_card_text(text, path.name), path.name)
-        if kind == "mortgage" or "instalment amount" in text.lower() or "还款通知" in text:
+        if kind == "mortgage" or "instalment amount" in text.lower() or "instalmentamount" in text.lower() or "还款通知" in text or "還款通知" in text:
             return _require_rows(parse_mortgage_advice(text, path.name), path.name)
         if kind == "hangseng" or "TRANSACTION HISTORY" in text:
             return _require_rows(parse_hangseng_text(text, path.name), path.name)

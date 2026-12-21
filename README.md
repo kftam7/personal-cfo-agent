@@ -39,7 +39,7 @@ export LLM_BASE_URL=https://api.x.ai/v1
 export LLM_MODEL=grok-3
 ```
 
-Without a key, the official Alipay, WeChat, Bank of China, Hang Seng, and credit-card layouts parse locally. A scanned mortgage advice needs `poppler-utils`, `tesseract-ocr`, and `tesseract-ocr-chi-tra`. Uploads are limited to 5 MB, and only the base filename is kept. Wallet payments that also appear as Bank of China card charges are marked as duplicates for review. Model extraction runs only when a key is set and you opt in on the Ingest page, because that step sends unread file text to the configured provider.
+Without a key, the official Alipay, WeChat, Bank of China, Hang Seng, and credit-card layouts parse locally. A scanned mortgage advice is read with the bundled OCR packages. Uploads are limited to 5 MB, and only the base filename is kept. Wallet payments that also appear as Bank of China card charges are marked as duplicates for review. Model extraction runs only when a key is set and you opt in on the Ingest page, because that step sends unread file text to the configured provider.
 
 ## Tests
 
