@@ -18,7 +18,7 @@ Phase 2 wealth tracking is not implemented yet.
 
 ## Run locally
 
-PostgreSQL 16 with the `vector` extension is required.
+PostgreSQL 16 is required. The `vector` extension is used when the database allows it; otherwise merchant notes are compared in the app.
 
 ```bash
 python3 -m venv .venv

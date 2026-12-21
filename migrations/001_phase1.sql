@@ -1,4 +1,3 @@
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS tenants (
@@ -173,7 +172,7 @@ CREATE TABLE IF NOT EXISTS merchant_notes (
     tenant_id uuid NOT NULL REFERENCES tenants(id),
     merchant_normalized text NOT NULL,
     note text NOT NULL,
-    embedding vector(384),
+    embedding real[],
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -190,4 +189,3 @@ CREATE TABLE IF NOT EXISTS monthly_reports (
 CREATE INDEX IF NOT EXISTS proposals_tenant_status_idx ON proposals (tenant_id, status);
 CREATE INDEX IF NOT EXISTS ledger_tenant_occurred_idx ON ledger_entries (tenant_id, occurred_at);
 CREATE INDEX IF NOT EXISTS audit_tenant_created_idx ON audit_log (tenant_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS merchant_notes_embedding_idx ON merchant_notes USING ivfflat (embedding vector_cosine_ops) WITH (lists = 10);

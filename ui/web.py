@@ -36,6 +36,13 @@ def boot() -> dict:
     return repository.get_tenant()
 
 
+def boot_or_error() -> tuple[dict | None, HTMLResponse | None]:
+    try:
+        return boot(), None
+    except Exception as exc:
+        return None, fail(str(exc))
+
+
 def same_origin_write(request: Request) -> bool:
     site = request.headers.get("sec-fetch-site")
     if site is None:
@@ -187,7 +194,9 @@ async def upload_files(files: list[UploadFile] = File(default=[]), allow_llm: st
 
 @app.get("/queue", response_class=HTMLResponse)
 def queue_page(request: Request) -> HTMLResponse:
-    tenant = boot()
+    tenant, error = boot_or_error()
+    if error:
+        return error
     pending = repository.list_pending(str(tenant["id"]))
     if not pending:
         body = "<p>Nothing is waiting. Ingest a statement to create cards.</p>"
@@ -247,7 +256,9 @@ def month_choices(tenant_id: str) -> list[tuple[int, int]]:
 
 @app.get("/report", response_class=HTMLResponse)
 def report_page(request: Request, month: str | None = None) -> HTMLResponse:
-    tenant = boot()
+    tenant, error = boot_or_error()
+    if error:
+        return error
     tenant_id = str(tenant["id"])
     months = month_choices(tenant_id)
     labels = [f"{year}-{mon:02d}" for year, mon in months]
@@ -320,7 +331,9 @@ def report_csv(month: str | None = None) -> Response:
 
 @app.get("/ledger", response_class=HTMLResponse)
 def ledger_page(request: Request) -> HTMLResponse:
-    tenant = boot()
+    tenant, error = boot_or_error()
+    if error:
+        return error
     rows = repository.list_ledger(str(tenant["id"]))
     pending = repository.list_pending(str(tenant["id"]))
     if not rows:
@@ -370,7 +383,9 @@ def correct_ledger(ledger_id: str = Form(), category: str = Form(), reason: str 
 
 @app.get("/audit", response_class=HTMLResponse)
 def audit_page() -> HTMLResponse:
-    tenant = boot()
+    tenant, error = boot_or_error()
+    if error:
+        return error
     rows = repository.list_audit(str(tenant["id"]))
     pending = repository.list_pending(str(tenant["id"]))
     if not rows:

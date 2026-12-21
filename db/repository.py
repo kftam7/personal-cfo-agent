@@ -15,7 +15,7 @@ from psycopg.types.json import Json
 
 from core.config import BASE_CURRENCY, DEFAULT_TENANT_SLUG, ROOT, database_url
 from core.money import money
-from rag.embeddings import embed_text
+from rag.embeddings import cosine, embed_text
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -28,10 +28,37 @@ def _adapt(value: Any) -> Any:
     return value
 
 
+def _vector_type_ready(conn: psycopg.Connection) -> bool:
+    row = conn.execute("SELECT 1 FROM pg_type WHERE typname = 'vector'").fetchone()
+    return row is not None
+
+
+def _prepare_vector_extension() -> bool:
+    """Use pgvector when the database allows it. Hosted Postgres may not."""
+    try:
+        with psycopg.connect(database_url(), autocommit=True) as conn:
+            try:
+                conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            except psycopg.Error:
+                pass
+            row = conn.execute("SELECT 1 FROM pg_type WHERE typname = 'vector'").fetchone()
+            return row is not None
+    except psycopg.Error:
+        return False
+
+
+def _schema_sql(use_vector: bool) -> str:
+    sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    if use_vector:
+        return sql.replace("embedding real[]", "embedding vector(384)")
+    return sql
+
+
 @contextmanager
 def connect() -> Iterator[psycopg.Connection]:
     conn = psycopg.connect(database_url(), row_factory=dict_row)
-    register_vector(conn)
+    if _vector_type_ready(conn):
+        register_vector(conn)
     try:
         yield conn
         conn.commit()
@@ -43,7 +70,8 @@ def connect() -> Iterator[psycopg.Connection]:
 
 
 def init_db() -> None:
-    sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    use_vector = _prepare_vector_extension()
+    sql = _schema_sql(use_vector)
     with connect() as conn:
         conn.execute(sql)
         tenant = conn.execute(
@@ -260,16 +288,39 @@ def list_anomalies(tenant_id: str) -> list[dict]:
 
 def nearest_note(tenant_id: str, embedding: list[float]) -> dict | None:
     with connect() as conn:
-        return conn.execute(
+        column = conn.execute(
             """
-            SELECT merchant_normalized, note, 1 - (embedding <=> %s::vector) AS score
+            SELECT udt_name
+            FROM information_schema.columns
+            WHERE table_name = 'merchant_notes' AND column_name = 'embedding'
+            """
+        ).fetchone()
+        if column and column["udt_name"] == "vector" and _vector_type_ready(conn):
+            return conn.execute(
+                """
+                SELECT merchant_normalized, note, 1 - (embedding <=> %s::vector) AS score
+                FROM merchant_notes
+                WHERE tenant_id = %s AND embedding IS NOT NULL
+                ORDER BY embedding <=> %s::vector
+                LIMIT 1
+                """,
+                (embedding, tenant_id, embedding),
+            ).fetchone()
+        rows = conn.execute(
+            """
+            SELECT merchant_normalized, note, embedding
             FROM merchant_notes
             WHERE tenant_id = %s AND embedding IS NOT NULL
-            ORDER BY embedding <=> %s::vector
-            LIMIT 1
             """,
-            (embedding, tenant_id, embedding),
-        ).fetchone()
+            (tenant_id,),
+        ).fetchall()
+    best = None
+    for row in rows:
+        stored = [float(value) for value in row["embedding"]]
+        score = cosine(embedding, stored)
+        if best is None or score > best["score"]:
+            best = {"merchant_normalized": row["merchant_normalized"], "note": row["note"], "score": score}
+    return best
 
 
 def approved_history(tenant_id: str) -> list[dict]:
