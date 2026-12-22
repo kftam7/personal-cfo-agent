@@ -54,3 +54,16 @@ def test_sample_month_detects_duplicate_and_posts_after_approval():
     assert all(row["classification"] != "transfer" or not row["include_in_expenses"] for row in ledger)
     audit = repository.list_audit(tenant_id)
     assert any(row["action"] == "approved" for row in audit)
+
+
+def test_incomplete_source_file_can_be_parsed_again():
+    tenant = repository.get_tenant()
+    tenant_id = str(tenant["id"])
+    repository.reset_ledger(tenant_id, actor="test")
+    sample = next((SAMPLES_DIR / "2026-11").glob("*.csv"))
+    digest = __import__("hashlib").sha256(sample.read_bytes()).hexdigest()
+    with repository.connect() as conn:
+        repository.insert_source_file(conn, tenant_id, sample.name, "generic", digest, sample.stat().st_size, "parsed")
+    result = start_run([str(sample)], actor="test")
+    assert result["pending"], "A file recorded without approval cards should be parsed again"
+    assert not result["skipped_files"]

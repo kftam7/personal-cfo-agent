@@ -13,6 +13,7 @@ DEFAULT_TENANT_SLUG = "personal"
 BASE_CURRENCY = "HKD"
 EMBEDDING_DIM = 384
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_FILES = 8
 ALLOWED_UPLOAD_SUFFIXES = {".csv", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg"}
 
 # Explicit auto-approve rule used only to load the October sample baseline

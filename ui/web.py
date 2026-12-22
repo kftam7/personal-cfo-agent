@@ -8,7 +8,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from core.config import DEMO_BASELINE_RULE, SAMPLES_DIR, llm_api_key
+from core.config import DEMO_BASELINE_RULE, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAMPLES_DIR, llm_api_key
 from core.graph import resume_run, start_run
 from core.pipeline import suggested_decision
 from core.money import money
@@ -273,7 +273,7 @@ def ingest_page(request: Request) -> HTMLResponse:
     </div>
     <form class="card" method="post" action="/upload" enctype="multipart/form-data">
       <h2>Upload statements</h2>
-      <p>CSV, WeChat Excel, PDF, or receipt image, up to 5 MB each. Re-uploading the same bytes is ignored.</p>
+      <p>CSV, WeChat Excel, PDF, or receipt image, up to 8 files and 5 MB each. Re-uploading the same bytes is ignored.</p>
       <input type="file" name="files" multiple accept=".csv,.xlsx,.pdf,.png,.jpg,.jpeg">
       {llm}
       <p><button type="submit">Parse uploaded files</button></p>
@@ -328,15 +328,27 @@ async def upload_files(files: list[UploadFile] = File(default=[]), allow_llm: st
     boot()
     if not files:
         return RedirectResponse("/?notice=" + quote("Choose at least one file."), status_code=303)
+    if len(files) > MAX_UPLOAD_FILES:
+        return RedirectResponse(
+            "/?notice=" + quote(f"Upload at most {MAX_UPLOAD_FILES} files at a time."),
+            status_code=303,
+        )
     saved = []
     try:
         for upload in files:
-            data = await upload.read()
+            data = await upload.read(MAX_UPLOAD_BYTES + 1)
             saved.append(str(save_upload(upload.filename or "upload.csv", data)))
         result = start_run(saved, actor="user", allow_llm=allow_llm == "1" and bool(llm_api_key()))
     except ValueError as exc:
         return RedirectResponse("/?notice=" + quote(str(exc)), status_code=303)
+    except Exception:
+        return RedirectResponse(
+            "/?notice=" + quote("The statements could not be parsed. Try the upload again."),
+            status_code=303,
+        )
     notice = f"Parsed {len(saved)} file(s). {len(result['pending'])} cards need a decision."
+    if result["skipped_files"]:
+        notice += " Some files were already ingested and were not counted again."
     return RedirectResponse(f"/queue?notice={quote(notice)}", status_code=303)
 
 

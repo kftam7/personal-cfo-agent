@@ -298,6 +298,38 @@ def list_anomalies(tenant_id: str) -> list[dict]:
         ).fetchall()
 
 
+def list_merchant_notes(tenant_id: str) -> list[dict]:
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT merchant_normalized, note, embedding
+            FROM merchant_notes
+            WHERE tenant_id = %s AND embedding IS NOT NULL
+            """,
+            (tenant_id,),
+        ).fetchall()
+
+
+def source_file_has_rows(source_file_id: str) -> bool:
+    with connect() as conn:
+        proposal = conn.execute(
+            "SELECT 1 FROM proposals WHERE source_file_id = %s LIMIT 1",
+            (source_file_id,),
+        ).fetchone()
+        if proposal:
+            return True
+        receipt = conn.execute(
+            "SELECT 1 FROM receipts WHERE source_file_id = %s LIMIT 1",
+            (source_file_id,),
+        ).fetchone()
+        return receipt is not None
+
+
+def discard_incomplete_source_file(source_file_id: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM source_files WHERE id = %s", (source_file_id,))
+
+
 def nearest_note(tenant_id: str, embedding: list[float]) -> dict | None:
     with connect() as conn:
         column = conn.execute(

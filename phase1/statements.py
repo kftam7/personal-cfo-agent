@@ -102,8 +102,11 @@ def _ocr_pdf_with_python(raw: bytes) -> str:
         page_count = min(len(pdf), MAX_OCR_PAGES)
         engine = _ocr_engine()
         for index in range(page_count):
-            image = pdf[index].render(scale=200 / 72).to_pil()
-            lines = _ocr_lines(engine(image))
+            image = pdf[index].render(scale=160 / 72).to_pil()
+            try:
+                lines = _ocr_lines(engine(image))
+            finally:
+                image.close()
             pages.append(f"[page {index + 1}]\n" + "\n".join(lines))
     finally:
         pdf.close()

@@ -28,17 +28,25 @@ def ingest_files(
 ) -> tuple[list[dict], list[dict]]:
     extracted: list[dict] = []
     skipped: list[dict] = []
+    seen_digests: set[str] = set()
     with repository.connect() as conn:
         for path in paths:
             digest = file_digest(path)
+            if digest in seen_digests:
+                skipped.append({"filename": path.name, "reason": "identical file already ingested", "file_id": ""})
+                continue
+            seen_digests.add(digest)
             existing = conn.execute(
                 "SELECT * FROM source_files WHERE tenant_id = %s AND content_sha256 = %s",
                 (tenant_id, digest),
             ).fetchone()
-            if existing:
+            if existing and repository.source_file_has_rows(str(existing["id"])):
                 skipped.append({"filename": path.name, "reason": "identical file already ingested", "file_id": str(existing["id"])})
                 repository.audit(conn, tenant_id, "idempotent_skip", "source_file", existing["id"], actor, {"filename": path.name})
                 continue
+            if existing:
+                # A timed-out upload can record the file before any approval card is stored.
+                repository.discard_incomplete_source_file(str(existing["id"]))
             kind = detect_source_kind(path.name)
             source = repository.insert_source_file(conn, tenant_id, path.name, kind, digest, path.stat().st_size, "parsed")
             repository.append_event(
@@ -61,23 +69,36 @@ def ingest_files(
 
 
 def build_proposals(tenant_id: str, run_id: str, extracted: list[dict], actor: str) -> list[dict]:
+    fx_cache: dict[tuple[str, object], tuple] = {}
+
     def lookup(currency: str, on_date):
-        return repository.fx_lookup(tenant_id, currency, on_date)
+        key = (currency, on_date)
+        if key not in fx_cache:
+            fx_cache[key] = repository.fx_lookup(tenant_id, currency, on_date)
+        return fx_cache[key]
 
     normalized = normalize_rows(extracted, lookup)
     history = repository.approved_history(tenant_id)
+    stored_notes = repository.list_merchant_notes(tenant_id)
+    embeddings: dict[str, list[float]] = {}
+
+    def embedding_for(merchant: str) -> list[float]:
+        if merchant not in embeddings:
+            embeddings[merchant] = embed_text(merchant)
+        return embeddings[merchant]
+
     rag_scores: dict[tuple[str, str], Decimal] = {}
     notes: dict[str, str] = {}
     for row in normalized:
-        embedding = embed_text(row["merchant_normalized"])
-        note = repository.nearest_note(tenant_id, embedding)
+        embedding = embedding_for(row["merchant_normalized"])
+        note = _nearest_stored_note(stored_notes, embedding)
         if note and Decimal(str(note["score"])) >= Decimal("0.55"):
             notes[row["source_row_key"]] = f"{note['note']} (similarity {Decimal(str(note['score'])):.2f})"
         for other in normalized:
             if other["source_row_key"] == row["source_row_key"]:
                 continue
             rag_scores[(row["merchant_normalized"], other["merchant_normalized"])] = cosine(
-                embedding, embed_text(other["merchant_normalized"])
+                embedding, embedding_for(other["merchant_normalized"])
             )
 
     classified = classify_records(normalized, history, rag_scores)
@@ -153,6 +174,24 @@ def apply_decisions(tenant_id: str, decisions: dict[str, str], actor: str) -> No
     for proposal_id, decision in decisions.items():
         if proposal_id in pending:
             repository.post_decision(tenant_id, proposal_id, decision, actor)
+
+
+def _embedding_values(value: object) -> list[float]:
+    if hasattr(value, "to_list"):
+        value = value.to_list()
+    elif hasattr(value, "tolist"):
+        value = value.tolist()
+    return [float(item) for item in value]
+
+
+def _nearest_stored_note(stored_notes: list[dict], embedding: list[float]) -> dict | None:
+    best = None
+    for row in stored_notes:
+        stored = _embedding_values(row["embedding"])
+        score = cosine(embedding, stored)
+        if best is None or score > best["score"]:
+            best = {"merchant_normalized": row["merchant_normalized"], "note": row["note"], "score": score}
+    return best
 
 
 def suggested_decision(proposal: dict) -> str:
