@@ -91,6 +91,8 @@ def page(title: str, body: str, pending_count: int, notice: str = "") -> HTMLRes
     .muted {{ color: #3d4a45; }}
     .notice {{ background: #e7f0ec; padding: 0.7rem 0.9rem; }}
     button, .button {{ background: #1f4d45; color: white; border: 0; padding: 0.55rem 0.8rem; text-decoration: none; display: inline-block; }}
+    select, input[type="text"], input:not([type]) {{ max-width: 100%; box-sizing: border-box; }}
+    button.danger {{ background: #8a3030; }}
     table {{ width: 100%; border-collapse: collapse; background: #fffdf8; }}
     th, td {{ text-align: left; padding: 0.45rem; border-bottom: 1px solid #e4ddd0; vertical-align: top; }}
     .row {{ display: flex; flex-wrap: wrap; gap: 1rem; }}
@@ -159,8 +161,23 @@ def ingest_page(request: Request) -> HTMLResponse:
       {llm}
       <p><button type="submit">Parse uploaded files</button></p>
     </form>
+    <form class="card" method="post" action="/reset">
+      <h2>Reset data</h2>
+      <p>Clears uploaded statements, the approval queue, the ledger, and the audit log so you can try again. FX rates and merchant notes stay.</p>
+      <label><input type="checkbox" name="confirm" value="1" required> I want to clear this ledger</label>
+      <p><button class="danger" type="submit">Reset all data</button></p>
+    </form>
     """
     return page("Bring in statements", body, len(pending), request.query_params.get("notice", ""))
+
+
+@app.post("/reset")
+def reset_data(confirm: str | None = Form(default=None)) -> Response:
+    if confirm != "1":
+        return RedirectResponse("/?notice=" + quote("Confirm the reset before clearing the ledger."), status_code=303)
+    tenant = boot()
+    repository.reset_ledger(str(tenant["id"]), actor="user")
+    return RedirectResponse("/?notice=" + quote("Ledger cleared. You can load statements again."), status_code=303)
 
 
 @app.post("/baseline")
@@ -378,8 +395,25 @@ def ledger_page(request: Request) -> HTMLResponse:
       <p><input name="reason" placeholder="Reason" required></p>
       <button type="submit">Save correction</button>
     </form>
+    <form class="card" method="post" action="/ledger/delete">
+      <h2>Delete an approved record</h2>
+      <p>The row leaves the ledger and the monthly report. The deletion stays in the audit log. The source file stays marked as ingested until you reset.</p>
+      <p><select name="ledger_id">{options}</select></p>
+      <p><input name="reason" placeholder="Reason" required></p>
+      <button class="danger" type="submit">Delete record</button>
+    </form>
     """
     return page("Approved ledger", body, len(pending), request.query_params.get("notice", ""))
+
+
+@app.post("/ledger/delete")
+def delete_ledger(ledger_id: str = Form(), reason: str = Form()) -> Response:
+    tenant = boot()
+    try:
+        repository.delete_ledger_entry(str(tenant["id"]), ledger_id, reason, "user")
+    except ValueError as exc:
+        return RedirectResponse("/ledger?notice=" + quote(str(exc)), status_code=303)
+    return RedirectResponse("/ledger?notice=" + quote("Record deleted. It no longer counts in the report."), status_code=303)
 
 
 @app.post("/ledger/correct")

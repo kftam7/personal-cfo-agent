@@ -255,7 +255,7 @@ def list_pending(tenant_id: str) -> list[dict]:
 
 
 def list_ledger(tenant_id: str, year: int | None = None, month: int | None = None) -> list[dict]:
-    query = "SELECT * FROM ledger_entries WHERE tenant_id = %s"
+    query = "SELECT * FROM ledger_entries WHERE tenant_id = %s AND status = 'approved'"
     params: list[Any] = [tenant_id]
     if year and month:
         query += " AND EXTRACT(YEAR FROM occurred_at) = %s AND EXTRACT(MONTH FROM occurred_at) = %s"
@@ -465,7 +465,7 @@ def record_correction(tenant_id: str, ledger_id: str, category: str, reason: str
             "SELECT * FROM ledger_entries WHERE tenant_id = %s AND id = %s FOR UPDATE",
             (tenant_id, ledger_id),
         ).fetchone()
-        if entry is None:
+        if entry is None or entry["status"] != "approved":
             raise ValueError("Ledger entry not found")
         before = {"category": entry["category"], "version": entry["version"]}
         after = {"category": category, "version": entry["version"] + 1}
@@ -482,6 +482,68 @@ def record_correction(tenant_id: str, ledger_id: str, category: str, reason: str
         )
         append_event(conn, tenant_id, "LedgerCorrected", "ledger_entry", ledger_id, {"before": before, "after": after, "reason": reason}, actor)
         audit(conn, tenant_id, "corrected", "ledger_entry", ledger_id, actor, {"reason": reason, "after": after})
+
+
+def delete_ledger_entry(tenant_id: str, ledger_id: str, reason: str, actor: str) -> None:
+    if not reason.strip():
+        raise ValueError("A deletion needs a reason")
+    with connect() as conn:
+        entry = conn.execute(
+            "SELECT * FROM ledger_entries WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (tenant_id, ledger_id),
+        ).fetchone()
+        if entry is None or entry["status"] != "approved":
+            raise ValueError("Ledger entry not found")
+        conn.execute(
+            """
+            UPDATE ledger_entries
+            SET status = 'deleted', include_in_expenses = false, version = version + 1
+            WHERE id = %s
+            """,
+            (ledger_id,),
+        )
+        detail = {
+            "reason": reason.strip(),
+            "merchant": entry["merchant_normalized"],
+            "amount": str(entry["amount"]),
+            "currency": entry["currency"],
+            "citation": entry["citation"],
+        }
+        append_event(conn, tenant_id, "LedgerDeleted", "ledger_entry", ledger_id, detail, actor)
+        audit(conn, tenant_id, "deleted", "ledger_entry", ledger_id, actor, detail)
+
+
+def reset_ledger(tenant_id: str, actor: str) -> None:
+    """Clear ingested statements, the queue, the ledger, and the audit history for a fresh run."""
+    with connect() as conn:
+        conn.execute("ALTER TABLE events DISABLE TRIGGER events_no_update")
+        for table in (
+            "corrections",
+            "anomalies",
+            "receipts",
+            "ledger_entries",
+            "proposals",
+            "reconciliation_runs",
+            "source_files",
+            "monthly_reports",
+            "audit_log",
+            "events",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant_id,))
+        conn.execute("ALTER TABLE events ENABLE TRIGGER events_no_update")
+        audit(conn, tenant_id, "reset", "tenant", tenant_id, actor, {"cleared": True})
+    _clear_upload_files()
+
+
+def _clear_upload_files() -> None:
+    from core.config import EXPORT_DIR, UPLOAD_DIR
+
+    for folder in (UPLOAD_DIR, EXPORT_DIR):
+        if not folder.exists():
+            continue
+        for path in folder.iterdir():
+            if path.is_file():
+                path.unlink()
 
 
 def save_report(tenant_id: str, year: int, month: int, body: dict, markdown: str) -> None:
