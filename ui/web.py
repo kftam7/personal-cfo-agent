@@ -11,10 +11,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from core.config import DEMO_BASELINE_RULE, SAMPLES_DIR, llm_api_key
 from core.graph import resume_run, start_run
 from core.pipeline import suggested_decision
+from core.money import money
 from core.uploads import save_upload
 from core.viewer import verified_viewer
 from db import repository
 from phase1.report import build_monthly_report
+from ui.dashboard import render_report_dashboard
 
 app = FastAPI(title="Ledger Desk")
 
@@ -71,9 +73,10 @@ async def guard_writes(request: Request, call_next):
     return response
 
 
-def page(title: str, body: str, pending_count: int, notice: str = "") -> HTMLResponse:
+def page(title: str, body: str, pending_count: int, notice: str = "", show_title: bool = True) -> HTMLResponse:
     links = "".join(f'<a href="{href}">{label}</a>' for href, label in NAV)
     banner = f'<p class="notice">{esc(notice)}</p>' if notice else ""
+    heading = f"<h1>{esc(title)}</h1>" if show_title else ""
     document = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -81,33 +84,147 @@ def page(title: str, body: str, pending_count: int, notice: str = "") -> HTMLRes
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{esc(title)} · Ledger Desk</title>
   <style>
-    :root {{ color-scheme: light; }}
-    body {{ margin: 0; font: 16px/1.45 "Segoe UI", sans-serif; background: #f4f1ea; color: #1c2421; }}
-    header, main {{ max-width: 1080px; margin: 0 auto; padding: 1.2rem; }}
-    header {{ display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; align-items: baseline; }}
-    nav {{ display: flex; flex-wrap: wrap; gap: 0.8rem; }}
-    a {{ color: #1f4d45; }}
-    .card {{ background: #fffdf8; border: 1px solid #e4ddd0; padding: 1rem; margin: 0.8rem 0; }}
-    .muted {{ color: #3d4a45; }}
-    .notice {{ background: #e7f0ec; padding: 0.7rem 0.9rem; }}
-    button, .button {{ background: #1f4d45; color: white; border: 0; padding: 0.55rem 0.8rem; text-decoration: none; display: inline-block; }}
-    select, input[type="text"], input:not([type]) {{ max-width: 100%; box-sizing: border-box; }}
-    button.danger {{ background: #8a3030; }}
-    table {{ width: 100%; border-collapse: collapse; background: #fffdf8; }}
-    th, td {{ text-align: left; padding: 0.45rem; border-bottom: 1px solid #e4ddd0; vertical-align: top; }}
+    :root {{
+      color-scheme: light;
+      --bg: #eef3f9;
+      --ink: #152033;
+      --muted: #5d6b80;
+      --card: #ffffff;
+      --line: #e2e8f2;
+      --blue: #2f6fed;
+      --navy: #17325c;
+      --green: #148a5b;
+      --red: #d64545;
+      --shadow: 0 10px 30px rgba(23, 50, 92, 0.08);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      font: 16px/1.5 "Segoe UI", "Helvetica Neue", sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(47, 111, 237, 0.12), transparent 28rem),
+        var(--bg);
+      color: var(--ink);
+    }}
+    header {{
+      position: sticky; top: 0; z-index: 2;
+      backdrop-filter: blur(14px);
+      background: rgba(255,255,255,0.86);
+      border-bottom: 1px solid var(--line);
+    }}
+    .bar, main {{ max-width: 1180px; margin: 0 auto; padding: 1rem 1.2rem; }}
+    .bar {{ display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; align-items: center; }}
+    .brand {{ font-weight: 750; letter-spacing: -0.03em; color: var(--navy); text-decoration: none; }}
+    nav {{ display: flex; flex-wrap: wrap; gap: 0.4rem; }}
+    nav a {{
+      color: var(--navy); text-decoration: none; padding: 0.35rem 0.7rem; border-radius: 999px;
+      background: #f3f6fb;
+    }}
+    nav a:hover {{ background: #e5edf9; }}
+    .waiting {{ margin-left: auto; color: var(--muted); font-size: 0.92rem; }}
+    main {{ padding-top: 1.4rem; padding-bottom: 3rem; }}
+    h1 {{ letter-spacing: -0.04em; margin: 0 0 0.8rem; }}
+    h2 {{ margin: 0 0 0.8rem; letter-spacing: -0.03em; }}
+    a {{ color: var(--blue); }}
+    .card, .panel, .kpi, .flag {{
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: var(--shadow);
+    }}
+    .card {{ padding: 1.1rem 1.15rem; margin: 0.9rem 0; }}
+    .muted {{ color: var(--muted); }}
+    .notice {{ background: #e8f6ef; border: 1px solid #cfe8da; color: #145c3c; padding: 0.8rem 1rem; border-radius: 14px; }}
+    button, .button {{
+      background: var(--navy); color: white; border: 0; border-radius: 12px;
+      padding: 0.65rem 0.95rem; text-decoration: none; display: inline-block; cursor: pointer;
+      font: inherit;
+    }}
+    .button.secondary {{ background: #e7eef8; color: var(--navy); }}
+    button.danger {{ background: #9d2f2f; }}
+    select, input, button {{ max-width: 100%; }}
+    input[type="file"], input:not([type]), input[type="text"], select {{
+      width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 0.55rem 0.7rem; background: #fbfcfe;
+    }}
+    input[type="checkbox"], input[type="radio"] {{ width: auto; }}
+    table {{ width: 100%; border-collapse: collapse; background: white; border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); }}
+    th, td {{ text-align: left; padding: 0.7rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: top; }}
+    th {{ color: var(--muted); font-weight: 650; font-size: 0.86rem; }}
     .row {{ display: flex; flex-wrap: wrap; gap: 1rem; }}
-    .row > * {{ flex: 1 1 240px; }}
-    @media (max-width: 700px) {{ table {{ display: block; overflow-x: auto; }} }}
+    .row > * {{ flex: 1 1 260px; }}
+    .report-hero, .hero-actions, .kpis, .chart-grid, .flag-grid, .donut-wrap, .bar-row, .downloads {{
+      display: flex; gap: 1rem;
+    }}
+    .report-hero {{ justify-content: space-between; align-items: end; margin-bottom: 1rem; }}
+    .eyebrow {{ margin: 0; color: var(--blue); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.75rem; }}
+    .report-hero h1 {{ font-size: 2rem; margin: 0.15rem 0; }}
+    .hero-meta {{ display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0; color: var(--muted); }}
+    .hero-meta span, .phase {{ background: white; border: 1px solid var(--line); border-radius: 999px; padding: 0.25rem 0.7rem; }}
+    .hero-actions {{ align-items: center; }}
+    .hero-actions form {{ display: flex; gap: 0.4rem; align-items: center; }}
+    .hero-actions select {{ width: auto; }}
+    .phase {{ color: var(--blue); font-weight: 700; }}
+    .kpis {{ flex-wrap: wrap; margin-bottom: 1rem; }}
+    .kpi {{ flex: 1 1 220px; padding: 1rem; display: flex; gap: 0.8rem; align-items: center; }}
+    .kpi p, .kpi small {{ margin: 0; color: var(--muted); }}
+    .kpi strong {{ display: block; font-size: 1.45rem; letter-spacing: -0.04em; }}
+    .kpi-icon {{
+      width: 2.6rem; height: 2.6rem; border-radius: 14px; display: grid; place-items: center;
+      color: white; font-weight: 700; flex: 0 0 auto;
+    }}
+    .kpi-icon.blue {{ background: var(--blue); }}
+    .kpi-icon.green {{ background: var(--green); }}
+    .kpi-icon.red {{ background: var(--red); }}
+    .kpi-icon.navy {{ background: var(--navy); }}
+    .chart-grid {{ flex-wrap: wrap; margin-bottom: 1rem; }}
+    .panel {{ padding: 1.1rem; }}
+    .chart-grid .panel {{ flex: 1 1 320px; }}
+    .trend-panel {{ margin-bottom: 1rem; }}
+    .bar-row {{ display: grid; grid-template-columns: 6.6rem minmax(3.5rem, 1fr) 6.5rem 2.8rem; align-items: center; gap: 0.55rem; margin: 0.55rem 0; }}
+    .bar-row strong {{ text-align: right; white-space: nowrap; }}
+    .bar-track {{ height: 0.7rem; background: #edf1f7; border-radius: 999px; overflow: hidden; }}
+    .bar-track i {{ display: block; height: 100%; border-radius: inherit; }}
+    .donut-wrap {{ align-items: center; flex-wrap: wrap; }}
+    .donut-wrap svg {{ width: 180px; }}
+    .donut-total {{ font-size: 13px; font-weight: 700; fill: var(--ink); }}
+    .donut-sub {{ font-size: 11px; fill: var(--muted); }}
+    .legend {{ list-style: none; padding: 0; margin: 0; }}
+    .legend li {{ display: flex; gap: 0.45rem; align-items: center; margin: 0.25rem 0; }}
+    .legend i {{ width: 0.7rem; height: 0.7rem; border-radius: 99px; display: inline-block; }}
+    .trend {{ width: 100%; height: auto; }}
+    .trend polyline {{ fill: none; stroke: var(--blue); stroke-width: 3; }}
+    .trend circle {{ fill: white; stroke: var(--blue); stroke-width: 3; }}
+    .trend text {{ fill: var(--muted); font-size: 13px; }}
+    .trend .trend-value {{ fill: var(--navy); font-weight: 700; font-size: 13px; }}
+    .trend-list {{ display: none; list-style: none; padding: 0; margin: 0.4rem 0 0; }}
+    .trend-list li {{ display: flex; justify-content: space-between; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }}
+    .flag-grid {{ flex-wrap: wrap; }}
+    .flag {{ flex: 1 1 220px; padding: 1rem; }}
+    .flag h3 {{ margin-top: 0; }}
+    .flag.warn {{ border-color: #f0c9c9; }}
+    .downloads {{ flex-wrap: wrap; }}
+    @media (max-width: 760px) {{
+      table {{ display: block; overflow-x: auto; }}
+      .report-hero, .hero-actions {{ flex-direction: column; align-items: stretch; }}
+      .bar-row {{ grid-template-columns: 1fr auto auto; }}
+      .bar-row span {{ grid-column: 1; grid-row: 1; }}
+      .bar-row strong {{ grid-column: 2; grid-row: 1; }}
+      .bar-row small {{ grid-column: 3; grid-row: 1; }}
+      .bar-track {{ grid-column: 1 / -1; grid-row: 2; height: 0.85rem; }}
+      .trend {{ display: none; }}
+      .trend-list {{ display: block; }}
+      .waiting {{ margin-left: 0; }}
+    }}
   </style>
 </head>
 <body>
   <header>
-    <strong>Ledger Desk</strong>
-    <nav>{links}</nav>
-    <span class="muted">{pending_count} waiting</span>
+    <div class="bar">
+      <a class="brand" href="/">Ledger Desk</a>
+      <nav>{links}</nav>
+      <span class="waiting">{pending_count} waiting</span>
+    </div>
   </header>
   <main>
-    <h1>{esc(title)}</h1>
+    {heading}
     {banner}
     {body}
   </main>
@@ -305,24 +422,34 @@ def report_page(request: Request, month: str | None = None) -> HTMLResponse:
     options = "".join(
         f"<option value='{label}' {'selected' if label == selected else ''}>{label}</option>" for label in labels
     )
-    categories = "".join(f"<li>{esc(name)}: HKD {esc(amount)}</li>" for name, amount in report["categories"].items())
-    notes = "".join(f"<li>{esc(note)}</li>" for note in report["observations"])
-    body = f"""
-    <form method="get" action="/report"><label>Month <select name="month">{options}</select></label> <button type="submit">Show</button></form>
-    <div class="row">
-      <div class="card"><strong>Expenses</strong><p>HKD {esc(report['expense_total'])}</p></div>
-      <div class="card"><strong>Prior month</strong><p>HKD {esc(report['prior_expense_total'])}</p></div>
-      <div class="card"><strong>Included rows</strong><p>{esc(report['expense_count'])}</p></div>
-    </div>
-    <h2>Category breakdown</h2>
-    <ul>{categories or "<li>No expense categories yet.</li>"}</ul>
-    <h2>Observations</h2>
-    <ul>{notes}</ul>
-    <p class="muted">{esc(report['disclaimer'])}</p>
-    <p><a class="button" href="/report.md?month={esc(selected)}">Download Markdown packet</a>
-       <a class="button" href="/report.csv?month={esc(selected)}">Download ledger CSV</a></p>
-    """
-    return page("Monthly expense report", body, len(pending), request.query_params.get("notice", ""))
+    month_form = (
+        f"<form method='get' action='/report'><label>Month <select name='month'>{options}</select></label> "
+        "<button type='submit'>Show</button></form>"
+    )
+    trend = []
+    cursor_year, cursor_month = year, mon
+    history = []
+    for _ in range(4):
+        history.append((cursor_year, cursor_month))
+        cursor_month -= 1
+        if cursor_month == 0:
+            cursor_month = 12
+            cursor_year -= 1
+    for hist_year, hist_month in reversed(history):
+        month_rows = repository.list_ledger(tenant_id, hist_year, hist_month)
+        if not month_rows:
+            continue
+        month_report = build_monthly_report(month_rows, [], hist_year, hist_month)
+        trend.append((f"{hist_year}-{hist_month:02d}", money(month_report["expense_total"])))
+    body = render_report_dashboard(
+        report,
+        current,
+        repository.list_proposals(tenant_id),
+        trend,
+        month_form,
+        selected,
+    )
+    return page("Monthly expense report", body, len(pending), request.query_params.get("notice", ""), show_title=False)
 
 
 def selected_month(month: str | None, tenant_id: str) -> tuple[int, int, str]:

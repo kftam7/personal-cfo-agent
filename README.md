@@ -12,6 +12,7 @@ This is not a money-moving or advice-giving system. Report notes are observation
 - Uses merchant embeddings only as a secondary note, never for amounts
 - Requires a human decision before ledger writes, except the explicit October sample-baseline rule
 - Ignores a re-uploaded file with the same SHA-256
+- Shows a graphical monthly report from approved ledger rows: spend, category bars, share of spend, recent trend, and flags
 - Exports a Markdown packet and ledger CSV
 
 Phase 2 wealth tracking is not implemented yet.

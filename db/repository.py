@@ -242,6 +242,18 @@ def insert_proposal(conn, proposal: dict) -> dict:
     ).fetchone()
 
 
+def list_proposals(tenant_id: str) -> list[dict]:
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT * FROM proposals
+            WHERE tenant_id = %s
+            ORDER BY occurred_at, merchant_normalized
+            """,
+            (tenant_id,),
+        ).fetchall()
+
+
 def list_pending(tenant_id: str) -> list[dict]:
     with connect() as conn:
         return conn.execute(
