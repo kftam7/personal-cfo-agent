@@ -1,4 +1,4 @@
-"""Parse the Ledger Desk brokerage CSV used for Phase 2 samples and uploads."""
+"""Parse wealth statement PDFs and the Ledger Desk brokerage CSV."""
 
 from __future__ import annotations
 
@@ -8,8 +8,19 @@ from pathlib import Path
 
 from core.money import money
 
-ALLOWED_CURRENCIES = {"HKD", "CNY", "USD"}
+ALLOWED_CURRENCIES = {"HKD", "CNY", "USD", "JPY"}
 ROW_TYPES = {"holding", "cash", "trade", "dividend", "fee", "deposit", "withdrawal"}
+
+
+def parse_wealth_file(path: Path) -> dict:
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return parse_brokerage_csv(path)
+    if suffix == ".pdf":
+        from phase2.statements import parse_wealth_pdf
+
+        return parse_wealth_pdf(path)
+    raise ValueError(f"{path.name} must be a brokerage CSV or a wealth statement PDF")
 
 
 def parse_brokerage_csv(path: Path) -> dict:
@@ -31,7 +42,7 @@ def parse_brokerage_csv(path: Path) -> dict:
         account = account or (raw.get("account") or "").strip()
         currency = (raw.get("currency") or "").strip().upper()
         if currency not in ALLOWED_CURRENCIES:
-            raise ValueError(f"{path.name} line {index} needs HKD, CNY, or USD")
+            raise ValueError(f"{path.name} line {index} needs HKD, CNY, USD, or JPY")
         symbol = (raw.get("symbol") or "").strip()
         if not symbol:
             raise ValueError(f"{path.name} line {index} is missing a symbol")

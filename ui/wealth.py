@@ -11,6 +11,7 @@ COLORS = {
     "hk_equity": "#1d4f91",
     "us_equity": "#2f6fed",
     "cash": "#1f9d6a",
+    "crypto": "#c47b17",
     "other": "#8b95a7",
 }
 
@@ -34,12 +35,17 @@ def render_wealth_report(report: dict, holdings: list[dict], form: str, target_p
         )
     holding_rows = "".join(
         "<tr>"
+        f"<td>{esc(row.get('account') or report['account'])}</td>"
         f"<td>{esc(row['symbol'])}</td><td>{esc(row['name'])}</td><td>{esc(_qty(row['quantity']))}</td>"
-        f"<td>{esc(cents(row['price']))} {esc(row['currency'])}</td><td>{esc(cents(row['cost_price']))}</td>"
+        f"<td>{esc(row['price'])} {esc(row['currency'])}</td><td>{esc(row['cost_price'])}</td>"
         f"<td>HK${esc(cents(row['market_value_base']))}</td>"
         f"<td>HK${esc(cents(money(row['market_value_base']) - money(row['cost_basis_base'])))}</td>"
         "</tr>"
         for row in holdings
+    )
+    account_rows = "".join(
+        f"<tr><td>{esc(row['account'])}</td><td>{esc(row['as_of'])}</td><td>HK${esc(cents(row['market_value_base']))}</td></tr>"
+        for row in report.get("accounts") or []
     )
     assumptions = "".join(f"<li>{esc(item)}</li>" for item in report["assumptions"])
     observations = "".join(f"<li>{esc(item)}</li>" for item in report["observations"])
@@ -75,8 +81,13 @@ def render_wealth_report(report: dict, holdings: list[dict], form: str, target_p
       </article>
     </section>
     <section class="panel">
+      <h2>Accounts</h2>
+      <table><thead><tr><th>Account</th><th>Statement date</th><th>Market value</th></tr></thead>
+      <tbody>{account_rows}</tbody></table>
+    </section>
+    <section class="panel">
       <h2>Holdings</h2>
-      <table><thead><tr><th>Symbol</th><th>Name</th><th>Quantity</th><th>Price</th><th>Cost</th><th>Value</th><th>Unrealized</th></tr></thead>
+      <table><thead><tr><th>Account</th><th>Symbol</th><th>Name</th><th>Quantity</th><th>Price</th><th>Cost</th><th>Value</th><th>Unrealized</th></tr></thead>
       <tbody>{holding_rows}</tbody></table>
     </section>
     <section class="panel">

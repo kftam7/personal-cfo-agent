@@ -1,6 +1,6 @@
 # Ledger Desk
 
-A learning-focused financial reconciliation and wealth-tracking agent. Phase 1 ingests expense statements, pauses for human approval, and writes an append-only ledger with a monthly expense report. Phase 2 ingests brokerage CSVs, pauses for approval, and writes portfolio snapshots with a wealth report.
+A learning-focused financial reconciliation and wealth-tracking agent. Phase 1 ingests expense statements, pauses for human approval, and writes an append-only ledger with a monthly expense report. Phase 2 ingests brokerage CSVs and wealth statement PDFs, pauses for approval, and writes portfolio snapshots with a wealth report.
 
 This is not a money-moving or advice-giving system. Report notes are observations from approved rows.
 
@@ -18,7 +18,9 @@ This is not a money-moving or advice-giving system. Report notes are observation
 
 ## What Phase 2 does
 
-- Parses a brokerage CSV of holdings, cash, trades, dividends, fees, deposits, and withdrawals
+- Parses HSBC, Bright Smart, Binance, Futu securities, and Futu crypto statement PDFs, and a brokerage CSV of holdings, cash, trades, dividends, fees, deposits, and withdrawals
+- Converts HKD, CNY, USD, and JPY, and uses a statement exchange rate when the PDF prints one
+- Combines the latest approved snapshot from each account in the wealth report
 - Rolls weighted-average cost basis forward and calculates realized and unrealized P&L in Python
 - Requires approval before a portfolio snapshot is stored, except the explicit October wealth baseline rule
 - Shows allocation versus target, time-weighted and money-weighted returns, scenario paths with stated assumptions, and the difference against a yearly wealth target you can change during the year
@@ -39,7 +41,7 @@ export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
 uvicorn main:app --host 127.0.0.1 --port 43127
 ```
 
-The same approval flow is also available with `streamlit run ui/app.py`. Open the app and choose Expenses or Wealth. On Expenses, load the October baseline, then the November sample statements, review that desk's approval queue, and submit decisions. On Wealth, load the October baseline, then the November brokerage sample, and approve the snapshot. Each report can show the difference against the yearly target you save on that desk.
+The same approval flow is also available with `streamlit run ui/app.py`. Open the app and choose Expenses or Wealth. On Expenses, load the October baseline, then the November sample statements, review that desk's approval queue, and submit decisions. On Wealth, load the October baseline, then the November brokerage sample, or upload the wealth statement PDFs, and approve each card. Each report can show the difference against the yearly target you save on that desk.
 
 Optional structured extraction for unstructured files:
 

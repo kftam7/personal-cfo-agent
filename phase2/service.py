@@ -8,8 +8,8 @@ from pathlib import Path
 
 from core.money import cents, money, to_base
 from db import repository
-from phase2.accounting import apply_activity, value_snapshot
-from phase2.parser import parse_brokerage_csv
+from phase2.accounting import apply_activity, opening_from_statement, value_snapshot
+from phase2.parser import parse_wealth_file
 
 DEMO_WEALTH_BASELINE = "demo_wealth_baseline"
 
@@ -28,7 +28,15 @@ def start_wealth_run(paths: list[Path], actor: str, auto_approve: bool = False) 
             continue
         if existing:
             repository.discard_incomplete_source_file(str(existing["id"]))
-        statement = parse_brokerage_csv(path)
+        statement = parse_wealth_file(path)
+        for currency, rate in (statement.get("fx_rates") or {}).items():
+            repository.upsert_fx_rate(
+                tenant_id,
+                currency,
+                str(rate),
+                f"statement:{statement['filename']}",
+                statement["as_of"],
+            )
         preview = preview_statement(tenant_id, statement)
         source = repository.insert_wealth_source(tenant_id, path.name, digest, path.stat().st_size, actor)
         proposal = repository.insert_wealth_proposal(
@@ -51,11 +59,10 @@ def start_wealth_run(paths: list[Path], actor: str, auto_approve: bool = False) 
 
 def preview_statement(tenant_id: str, statement: dict) -> dict:
     prior_holdings = repository.latest_security_lots(tenant_id, statement["account"], statement["as_of"])
-    opening = prior_holdings or [
-        row for row in statement["holdings"] if row["kind"] == "holding"
-    ]
+    opening = prior_holdings or opening_from_statement(statement)
     lots, realized_native = apply_activity(opening, statement["activity"])
     valued = value_snapshot(statement, lots, lambda currency, on_date: repository.fx_lookup(tenant_id, currency, on_date))
+    valued["flags"] = list(statement.get("flags") or []) + list(valued["flags"])
     realized_base = money("0")
     external = money("0")
     activity_rows = []

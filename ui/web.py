@@ -823,7 +823,7 @@ def wealth_page(request: Request) -> HTMLResponse:
     tenant_id = str(tenant["id"])
     waiting = waiting_count(tenant_id, "wealth")
     body = f"""
-    <p>Brokerage files are checked in Python and stored as a snapshot only after you approve them. Base currency is HKD.</p>
+    <p>Wealth statements are checked in Python and stored as a snapshot only after you approve them. Base currency is HKD.</p>
     <div class="row">
       <form class="card" method="post" action="/wealth/baseline">
         <h2>October wealth baseline</h2>
@@ -837,10 +837,10 @@ def wealth_page(request: Request) -> HTMLResponse:
       </form>
     </div>
     <form class="card" method="post" action="/wealth/upload" enctype="multipart/form-data">
-      <h2>Upload brokerage statements</h2>
-      <p>Brokerage CSV with a row_type column, up to 8 files and 5 MB each. {waiting} card(s) waiting for approval.</p>
-      <input type="file" name="files" multiple accept=".csv">
-      <p><button type="submit">Parse brokerage files</button></p>
+      <h2>Upload wealth statements</h2>
+      <p>HSBC, Bright Smart, Binance, Futu securities, or Futu crypto PDFs, or a brokerage CSV with a row_type column. Up to 8 files and 5 MB each. {waiting} card(s) waiting for approval.</p>
+      <input type="file" name="files" multiple accept=".csv,.pdf">
+      <p><button type="submit">Parse wealth files</button></p>
     </form>
     {target_form("wealth", 2026, repository.get_yearly_target(tenant_id, 2026, "wealth"))}
     <form class="card" method="post" action="/wealth/reset">
@@ -860,7 +860,7 @@ def wealth_queue_page(request: Request) -> HTMLResponse:
         return error
     tenant_id = str(tenant["id"])
     pending = repository.list_wealth_pending(tenant_id)
-    body = wealth_cards(pending) or "<p>Nothing is waiting. Ingest a brokerage statement to create a card.</p>"
+    body = wealth_cards(pending) or "<p>Nothing is waiting. Upload a wealth statement to create a card.</p>"
     return page("Wealth approval queue", body, waiting_count(tenant_id, "wealth"), request.query_params.get("notice", ""), section="wealth")
 
 
@@ -969,19 +969,19 @@ def load_wealth_november() -> Response:
 async def upload_wealth(files: list[UploadFile] = File(default=[])) -> Response:
     boot()
     if not files:
-        return RedirectResponse("/wealth?notice=" + quote("Choose at least one brokerage CSV."), status_code=303)
+        return RedirectResponse("/wealth?notice=" + quote("Choose at least one wealth statement PDF or brokerage CSV."), status_code=303)
     if len(files) > MAX_UPLOAD_FILES:
         return RedirectResponse("/wealth?notice=" + quote(f"Upload at most {MAX_UPLOAD_FILES} files at a time."), status_code=303)
     saved = []
     try:
         for upload in files:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
-            saved.append(str(save_upload(upload.filename or "brokerage.csv", data)))
+            saved.append(str(save_upload(upload.filename or "wealth.pdf", data)))
         result = start_wealth_run(saved, actor="user")
     except ValueError as exc:
         return RedirectResponse("/wealth?notice=" + quote(str(exc)), status_code=303)
     except Exception:
-        return RedirectResponse("/wealth?notice=" + quote("The brokerage file could not be parsed."), status_code=303)
+        return RedirectResponse("/wealth?notice=" + quote("The wealth file could not be parsed."), status_code=303)
     notice = f"{len(result['created'])} wealth card(s) need a decision."
     if result["skipped"]:
         notice += " Some files were already ingested and were not counted again."
@@ -1000,18 +1000,71 @@ def decide_wealth_card(proposal_id: str = Form(), decision: str = Form()) -> Res
     return RedirectResponse(target + "?notice=" + quote(notice), status_code=303)
 
 
+def _latest_account_snapshots(snapshots: list[dict]) -> list[dict]:
+    latest: dict[str, dict] = {}
+    for row in snapshots:
+        latest[row["account"]] = row
+    return sorted(latest.values(), key=lambda row: (str(row["as_of"]), row["account"]))
+
+
+def _combined_snapshot(rows: list[dict]) -> dict:
+    latest = max(rows, key=lambda row: row["as_of"])
+    external = money("0")
+    for row in rows:
+        payload = row.get("payload") or {}
+        external = money(external + money(payload.get("external_flow_base") or 0))
+    return {
+        "as_of": latest["as_of"],
+        "account": ", ".join(row["account"] for row in rows),
+        "market_value_base": sum((money(row["market_value_base"]) for row in rows), money("0")),
+        "cost_basis_base": sum((money(row["cost_basis_base"]) for row in rows), money("0")),
+        "cash_base": sum((money(row["cash_base"]) for row in rows), money("0")),
+        "realized_pnl_base": sum((money(row["realized_pnl_base"]) for row in rows), money("0")),
+        "unrealized_pnl_base": sum((money(row["unrealized_pnl_base"]) for row in rows), money("0")),
+        "external_flow_base": str(external),
+        "accounts": [
+            {
+                "account": row["account"],
+                "as_of": row["as_of"].isoformat(),
+                "market_value_base": str(row["market_value_base"]),
+            }
+            for row in rows
+        ],
+    }
+
+
+def _prior_combined(snapshots: list[dict], current_rows: list[dict]) -> dict | None:
+    prior_rows = []
+    for current in current_rows:
+        earlier = [
+            row
+            for row in snapshots
+            if row["account"] == current["account"] and row["as_of"] < current["as_of"]
+        ]
+        if not earlier:
+            return None
+        prior_rows.append(earlier[-1])
+    return _combined_snapshot(prior_rows)
+
+
+def _wealth_holdings(rows: list[dict]) -> list[dict]:
+    holdings = []
+    for snapshot in rows:
+        for holding in repository.list_holdings(str(snapshot["id"])):
+            holdings.append({**holding, "account": snapshot["account"]})
+    return holdings
+
+
 def _wealth_report_context(tenant_id: str, target: str | None, years: str | None, contribution: str | None):
     snapshots = repository.list_snapshots(tenant_id)
     if not snapshots:
         return None
-    current = snapshots[-1]
-    prior = snapshots[-2] if len(snapshots) > 1 else None
-    payload = current.get("payload") or {}
-    view = dict(current)
-    view["external_flow_base"] = payload.get("external_flow_base") or "0"
-    holdings = repository.list_holdings(str(current["id"]))
+    current_rows = _latest_account_snapshots(snapshots)
+    current = _combined_snapshot(current_rows)
+    prior = _prior_combined(snapshots, current_rows)
+    holdings = _wealth_holdings(current_rows)
     report = build_wealth_report(
-        view,
+        current,
         holdings,
         prior,
         repository.allocation_targets(tenant_id),
@@ -1019,6 +1072,17 @@ def _wealth_report_context(tenant_id: str, target: str | None, years: str | None
         int(years or 15),
         money(contribution or "3000"),
     )
+    report["accounts"] = current["accounts"]
+    if len({row["as_of"] for row in current_rows}) > 1:
+        report["observations"].insert(
+            0,
+            "Accounts are combined from each account's latest approved statement, and those statement dates are not all the same.",
+        )
+        report["markdown"] = report["markdown"].replace(
+            "## Holdings",
+            "Accounts are combined from each account's latest approved statement, and those statement dates are not all the same.\n\n## Holdings",
+            1,
+        )
     return report, holdings
 
 
@@ -1035,7 +1099,7 @@ def wealth_report_page(request: Request, target: str | None = None, years: str |
     if context is None:
         return page(
             "Wealth report",
-            "<p>No approved snapshot yet. Load a brokerage statement on the Wealth page.</p>",
+            "<p>No approved snapshot yet. Upload a wealth statement on the Wealth page.</p>",
             waiting_count(tenant_id, "wealth"),
             section="wealth",
         )
@@ -1081,11 +1145,11 @@ def wealth_report_csv() -> Response:
     snapshots = repository.list_snapshots(str(tenant["id"]))
     if not snapshots:
         return Response("No approved snapshot yet.", media_type="text/plain")
-    rows = repository.list_holdings(str(snapshots[-1]["id"]))
+    rows = _wealth_holdings(_latest_account_snapshots(snapshots))
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["symbol", "name", "asset_class", "quantity", "price", "cost_price", "currency", "market_value_base", "cost_basis_base"])
+    writer.writerow(["account", "symbol", "name", "asset_class", "quantity", "price", "cost_price", "currency", "market_value_base", "cost_basis_base"])
     for row in rows:
-        writer.writerow([row["symbol"], row["name"], row["asset_class"], row["quantity"], row["price"], row["cost_price"], row["currency"], row["market_value_base"], row["cost_basis_base"]])
+        writer.writerow([row.get("account", ""), row["symbol"], row["name"], row["asset_class"], row["quantity"], row["price"], row["cost_price"], row["currency"], row["market_value_base"], row["cost_basis_base"]])
     return Response(buffer.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=wealth-holdings.csv"})
 

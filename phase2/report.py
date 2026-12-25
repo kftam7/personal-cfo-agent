@@ -106,7 +106,7 @@ def render_markdown(body: dict, holdings: list[dict]) -> str:
     ]
     for row in holdings:
         lines.append(
-            f"- {row['symbol']} {row['name']}: {row['quantity']} at {row['price']} {row['currency']}, "
+            f"- {row.get('account') or body['account']} {row['symbol']} {row['name']}: {row['quantity']} at {row['price']} {row['currency']}, "
             f"HKD {cents(row['market_value_base'])}"
         )
     lines.extend(["", "## Allocation"])

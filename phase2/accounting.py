@@ -10,8 +10,46 @@ ASSET_LABELS = {
     "hk_equity": "Hong Kong equity",
     "us_equity": "US equity",
     "cash": "Cash",
+    "crypto": "Crypto",
     "other": "Other",
 }
+
+
+def opening_from_statement(statement: dict) -> list[dict]:
+    """Rebuild opening lots from ending holdings when no earlier snapshot exists.
+
+    Statement holdings are the closing position. Applying the period's trades on top of
+    that closing position would count those trades twice.
+    """
+    lots = {
+        row["symbol"]: dict(row)
+        for row in statement["holdings"]
+        if row.get("kind") == "holding"
+    }
+    if not any(row.get("kind") == "trade" for row in statement["activity"]):
+        return list(lots.values())
+    for row in statement["activity"]:
+        if row.get("kind") != "trade":
+            continue
+        quantity = money(row["quantity"])
+        lot = lots.get(row["symbol"])
+        if lot is None:
+            if row.get("side") == "sell":
+                lots[row["symbol"]] = {
+                    "symbol": row["symbol"],
+                    "name": row.get("name") or row["symbol"],
+                    "asset_class": row.get("asset_class") or "other",
+                    "quantity": quantity,
+                    "cost_price": money(row.get("price") or 0),
+                    "currency": row["currency"],
+                    "kind": "holding",
+                }
+            continue
+        if row.get("side") == "buy":
+            lot["quantity"] = money(lot["quantity"] - quantity)
+        else:
+            lot["quantity"] = money(lot["quantity"] + quantity)
+    return [lot for lot in lots.values() if money(lot["quantity"]) > 0]
 
 
 def apply_activity(opening: list[dict], activity: list[dict]) -> tuple[dict[str, dict], Decimal]:

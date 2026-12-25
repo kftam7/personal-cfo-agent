@@ -95,6 +95,12 @@ def init_db() -> None:
             ("HKD", "1", date(2026, 11, 1)),
             ("CNY", "1.08500000", date(2026, 11, 1)),
             ("USD", "7.78000000", date(2026, 11, 1)),
+            ("JPY", "0.05200000", date(2026, 10, 1)),
+            ("JPY", "0.05200000", date(2026, 11, 1)),
+            ("HKD", "1", date(2026, 12, 1)),
+            ("CNY", "1.08500000", date(2026, 12, 1)),
+            ("USD", "7.78000000", date(2026, 12, 1)),
+            ("JPY", "0.05200000", date(2026, 12, 1)),
         ):
             conn.execute(
                 """
@@ -142,6 +148,19 @@ def get_tenant() -> dict:
         if row is None:
             raise RuntimeError("Tenant is missing; initialize the database first.")
         return row
+
+
+def upsert_fx_rate(tenant_id: str, currency: str, rate: str, source: str, source_date: date) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO fx_rates (tenant_id, currency, rate_to_base, source, source_date)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, currency, source_date)
+            DO UPDATE SET rate_to_base = EXCLUDED.rate_to_base, source = EXCLUDED.source
+            """,
+            (tenant_id, currency, rate, source, source_date),
+        )
 
 
 def fx_lookup(tenant_id: str, currency: str, on_date: date) -> tuple[Decimal, str, date]:
@@ -1008,7 +1027,7 @@ def list_snapshots(tenant_id: str) -> list[dict]:
             FROM portfolio_snapshots s
             LEFT JOIN wealth_proposals p ON p.id = s.proposal_id
             WHERE s.tenant_id = %s AND s.status = 'approved'
-            ORDER BY s.as_of
+            ORDER BY s.as_of, s.created_at
             """,
             (tenant_id,),
         ).fetchall()

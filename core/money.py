@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_UP
 
 TWOPLACES = Decimal("0.01")
-FOURPLACES = Decimal("0.0001")
+FOURPLACES = Decimal("0.00000001")
 
 
 def D(value: object) -> Decimal:
@@ -19,6 +19,7 @@ def D(value: object) -> Decimal:
 
 
 def money(value: object) -> Decimal:
+    """Keep eight decimal places so crypto quantities and prices survive."""
     return D(value).quantize(FOURPLACES, rounding=ROUND_HALF_UP)
 
 
