@@ -12,17 +12,19 @@ This is not a money-moving or advice-giving system. Report notes are observation
 - Uses merchant embeddings only as a secondary note, never for amounts
 - Requires a human decision before ledger writes, except the explicit October sample-baseline rule
 - Ignores a re-uploaded file with the same SHA-256
-- Shows a graphical monthly report from approved ledger rows: spend, category bars, share of spend, recent trend, and flags
+- Shows a graphical monthly report from approved ledger rows: spend, category bars, share of spend, recent trend, flags, and the difference against a yearly expense target you can change during the year
 - Exports a Markdown packet and ledger CSV
+- Keeps its own ingest page, approval queue, ledger, monthly report, and audit log
 
 ## What Phase 2 does
 
 - Parses a brokerage CSV of holdings, cash, trades, dividends, fees, deposits, and withdrawals
 - Rolls weighted-average cost basis forward and calculates realized and unrealized P&L in Python
 - Requires approval before a portfolio snapshot is stored, except the explicit October wealth baseline rule
-- Shows allocation versus target, time-weighted and money-weighted returns, and scenario paths with stated assumptions
+- Shows allocation versus target, time-weighted and money-weighted returns, scenario paths with stated assumptions, and the difference against a yearly wealth target you can change during the year
 - Labels trajectory notes as observations, not personalized advice
 - Exports a Markdown packet and holdings CSV
+- Keeps its own ingest page, approval queue, ledger, wealth report, audit log, and reset button
 
 ## Run locally
 
@@ -37,7 +39,7 @@ export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
 uvicorn main:app --host 127.0.0.1 --port 43127
 ```
 
-The same approval flow is also available with `streamlit run ui/app.py`. Open the app, load the October baseline, then load the November sample statements. Review the approval queue and submit decisions. The monthly report appears after posting.
+The same approval flow is also available with `streamlit run ui/app.py`. Open the app and choose Expenses or Wealth. On Expenses, load the October baseline, then the November sample statements, review that desk's approval queue, and submit decisions. On Wealth, load the October baseline, then the November brokerage sample, and approve the snapshot. Each report can show the difference against the yearly target you save on that desk.
 
 Optional structured extraction for unstructured files:
 

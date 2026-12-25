@@ -268,6 +268,16 @@ CREATE TABLE IF NOT EXISTS wealth_reports (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS yearly_targets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    year integer NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('expense', 'wealth')),
+    amount_base numeric(18, 4) NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, year, kind)
+);
+
 CREATE INDEX IF NOT EXISTS proposals_tenant_status_idx ON proposals (tenant_id, status);
 CREATE INDEX IF NOT EXISTS ledger_tenant_occurred_idx ON ledger_entries (tenant_id, occurred_at);
 CREATE INDEX IF NOT EXISTS audit_tenant_created_idx ON audit_log (tenant_id, created_at DESC);

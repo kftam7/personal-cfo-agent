@@ -286,17 +286,101 @@ def list_ledger(tenant_id: str, year: int | None = None, month: int | None = Non
         return conn.execute(query, params).fetchall()
 
 
-def list_audit(tenant_id: str, limit: int = 200) -> list[dict]:
+WEALTH_AUDIT_ENTITIES = ("wealth_proposal", "portfolio_snapshot", "wealth_report")
+EXPENSE_AUDIT_ENTITIES = ("proposal", "ledger_entry", "monthly_report", "reconciliation_run", "ledger", "receipt")
+
+
+def list_audit(tenant_id: str, limit: int = 200, scope: str | None = None) -> list[dict]:
+    query = "SELECT * FROM audit_log WHERE tenant_id = %s"
+    params: list[Any] = [tenant_id]
+    if scope == "wealth":
+        query += """
+            AND (
+                entity_type = ANY(%s)
+                OR action LIKE 'wealth_%%'
+                OR (entity_type = 'yearly_target' AND detail->>'kind' = 'wealth')
+                OR (action = 'reset' AND detail->>'scope' = 'wealth')
+            )
+        """
+        params.append(list(WEALTH_AUDIT_ENTITIES))
+    elif scope == "expense":
+        query += """
+            AND (
+                entity_type = ANY(%s)
+                OR action IN ('file_ingested', 'idempotent_skip', 'corrected', 'deleted', 'report_generated')
+                OR (entity_type = 'source_file' AND action NOT LIKE 'wealth_%%')
+                OR (entity_type = 'yearly_target' AND detail->>'kind' = 'expense')
+                OR (action = 'reset' AND COALESCE(detail->>'scope', 'all') IN ('expense', 'all'))
+            )
+        """
+        params.append(list(EXPENSE_AUDIT_ENTITIES))
+    query += " ORDER BY created_at DESC, id DESC LIMIT %s"
+    params.append(limit)
+    with connect() as conn:
+        return conn.execute(query, params).fetchall()
+
+
+def list_ledger_year(tenant_id: str, year: int, through_month: int) -> list[dict]:
     with connect() as conn:
         return conn.execute(
             """
-            SELECT * FROM audit_log
-            WHERE tenant_id = %s
-            ORDER BY created_at DESC, id DESC
-            LIMIT %s
+            SELECT * FROM ledger_entries
+            WHERE tenant_id = %s AND status = 'approved'
+              AND EXTRACT(YEAR FROM occurred_at) = %s
+              AND EXTRACT(MONTH FROM occurred_at) <= %s
+            ORDER BY occurred_at, merchant_normalized
             """,
-            (tenant_id, limit),
+            (tenant_id, year, through_month),
         ).fetchall()
+
+
+def get_yearly_target(tenant_id: str, year: int, kind: str) -> Decimal | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT amount_base FROM yearly_targets
+            WHERE tenant_id = %s AND year = %s AND kind = %s
+            """,
+            (tenant_id, year, kind),
+        ).fetchone()
+    if row is None:
+        return None
+    return money(row["amount_base"])
+
+
+def set_yearly_target(tenant_id: str, year: int, kind: str, amount: Decimal, actor: str) -> None:
+    if kind not in {"expense", "wealth"}:
+        raise ValueError("Target kind must be expense or wealth")
+    if year < 2000 or year > 2100:
+        raise ValueError("Enter a year between 2000 and 2100")
+    amount = money(amount)
+    if amount <= 0:
+        raise ValueError("Enter a yearly target greater than zero")
+    with connect() as conn:
+        previous = conn.execute(
+            """
+            SELECT amount_base FROM yearly_targets
+            WHERE tenant_id = %s AND year = %s AND kind = %s
+            """,
+            (tenant_id, year, kind),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO yearly_targets (tenant_id, year, kind, amount_base, updated_at)
+            VALUES (%s, %s, %s, %s, now())
+            ON CONFLICT (tenant_id, year, kind)
+            DO UPDATE SET amount_base = EXCLUDED.amount_base, updated_at = now()
+            """,
+            (tenant_id, year, kind, amount),
+        )
+        detail = {
+            "kind": kind,
+            "year": year,
+            "amount": str(amount),
+            "previous": str(previous["amount_base"]) if previous else None,
+        }
+        append_event(conn, tenant_id, "YearlyTargetSet", "yearly_target", f"{kind}:{year}", detail, actor)
+        audit(conn, tenant_id, "yearly_target_set", "yearly_target", f"{kind}:{year}", actor, detail)
 
 
 def list_anomalies(tenant_id: str) -> list[dict]:
@@ -567,8 +651,29 @@ def delete_ledger_entry(tenant_id: str, ledger_id: str, reason: str, actor: str)
 
 
 def reset_ledger(tenant_id: str, actor: str) -> None:
-    """Clear ingested statements, the queue, the ledger, and the audit history for a fresh run."""
+    """Clear both desks. Tests use this to start from an empty ledger."""
+    reset_expenses(tenant_id, actor, record=False)
+    reset_wealth(tenant_id, actor, record=False)
     with connect() as conn:
+        conn.execute("ALTER TABLE events DISABLE TRIGGER events_no_update")
+        conn.execute("DELETE FROM yearly_targets WHERE tenant_id = %s", (tenant_id,))
+        conn.execute("DELETE FROM audit_log WHERE tenant_id = %s", (tenant_id,))
+        conn.execute("DELETE FROM events WHERE tenant_id = %s", (tenant_id,))
+        conn.execute("ALTER TABLE events ENABLE TRIGGER events_no_update")
+        audit(conn, tenant_id, "reset", "tenant", tenant_id, actor, {"cleared": True, "scope": "all"})
+    _clear_upload_files()
+
+
+def reset_expenses(tenant_id: str, actor: str, record: bool = True) -> None:
+    """Clear expense statements, the expense queue, the expense ledger, and the expense audit log."""
+    with connect() as conn:
+        source_ids = [
+            str(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM source_files WHERE tenant_id = %s AND source_kind <> 'brokerage'",
+                (tenant_id,),
+            ).fetchall()
+        ]
         conn.execute("ALTER TABLE events DISABLE TRIGGER events_no_update")
         for table in (
             "corrections",
@@ -577,20 +682,94 @@ def reset_ledger(tenant_id: str, actor: str) -> None:
             "ledger_entries",
             "proposals",
             "reconciliation_runs",
+            "monthly_reports",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant_id,))
+        conn.execute(
+            "DELETE FROM source_files WHERE tenant_id = %s AND source_kind <> 'brokerage'",
+            (tenant_id,),
+        )
+        conn.execute(
+            """
+            DELETE FROM events
+            WHERE tenant_id = %s
+              AND (
+                aggregate_type = ANY(%s)
+                OR (aggregate_type = 'source_file' AND aggregate_id = ANY(%s))
+              )
+            """,
+            (tenant_id, list(EXPENSE_AUDIT_ENTITIES), source_ids or [""]),
+        )
+        if record:
+            conn.execute(
+                """
+                DELETE FROM audit_log
+                WHERE tenant_id = %s
+                  AND (
+                    entity_type = ANY(%s)
+                    OR (entity_type = 'source_file' AND action NOT LIKE 'wealth_%%')
+                    OR (entity_type = 'yearly_target' AND detail->>'kind' = 'expense')
+                    OR (action = 'reset' AND detail->>'scope' = 'expense')
+                  )
+                """,
+                (tenant_id, list(EXPENSE_AUDIT_ENTITIES)),
+            )
+        conn.execute("ALTER TABLE events ENABLE TRIGGER events_no_update")
+        if record:
+            audit(conn, tenant_id, "reset", "tenant", tenant_id, actor, {"cleared": True, "scope": "expense"})
+
+
+def reset_wealth(tenant_id: str, actor: str, record: bool = True) -> None:
+    """Clear brokerage files, wealth cards, snapshots, and the wealth audit log."""
+    with connect() as conn:
+        source_ids = [
+            str(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM source_files WHERE tenant_id = %s AND source_kind = 'brokerage'",
+                (tenant_id,),
+            ).fetchall()
+        ]
+        conn.execute("ALTER TABLE events DISABLE TRIGGER events_no_update")
+        for table in (
             "holdings",
             "investment_activity",
             "portfolio_snapshots",
             "wealth_proposals",
             "wealth_reports",
-            "source_files",
-            "monthly_reports",
-            "audit_log",
-            "events",
         ):
             conn.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant_id,))
+        conn.execute(
+            "DELETE FROM source_files WHERE tenant_id = %s AND source_kind = 'brokerage'",
+            (tenant_id,),
+        )
+        conn.execute(
+            """
+            DELETE FROM events
+            WHERE tenant_id = %s
+              AND (
+                aggregate_type = ANY(%s)
+                OR (aggregate_type = 'source_file' AND aggregate_id = ANY(%s))
+              )
+            """,
+            (tenant_id, list(WEALTH_AUDIT_ENTITIES), source_ids or [""]),
+        )
+        if record:
+            conn.execute(
+                """
+                DELETE FROM audit_log
+                WHERE tenant_id = %s
+                  AND (
+                    entity_type = ANY(%s)
+                    OR action LIKE 'wealth_%%'
+                    OR (entity_type = 'yearly_target' AND detail->>'kind' = 'wealth')
+                    OR (action = 'reset' AND detail->>'scope' = 'wealth')
+                  )
+                """,
+                (tenant_id, list(WEALTH_AUDIT_ENTITIES)),
+            )
         conn.execute("ALTER TABLE events ENABLE TRIGGER events_no_update")
-        audit(conn, tenant_id, "reset", "tenant", tenant_id, actor, {"cleared": True})
-    _clear_upload_files()
+        if record:
+            audit(conn, tenant_id, "reset", "tenant", tenant_id, actor, {"cleared": True, "scope": "wealth"})
 
 
 def _clear_upload_files() -> None:

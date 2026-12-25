@@ -19,7 +19,7 @@ def esc(value: object) -> str:
     return html.escape("" if value is None else str(value))
 
 
-def render_wealth_report(report: dict, holdings: list[dict], form: str) -> str:
+def render_wealth_report(report: dict, holdings: list[dict], form: str, target_panel: str = "") -> str:
     allocation_rows = []
     for row in report["allocation"]:
         width = int((money(row["weight"]) * 100).quantize(Decimal("1")))
@@ -57,6 +57,7 @@ def render_wealth_report(report: dict, holdings: list[dict], form: str) -> str:
       </div>
       <div class="hero-actions">{form}</div>
     </section>
+    {target_panel}
     <section class="kpis">
       <article class="kpi"><span class="kpi-icon blue">HK$</span><div><p>Market value</p><strong>HK${esc(report['market_value_base'])}</strong><small>Prior snapshot HK${esc(report['prior_market_value_base'])}</small></div></article>
       <article class="kpi"><span class="kpi-icon green">P&amp;L</span><div><p>Unrealized P&amp;L</p><strong>HK${esc(report['unrealized_pnl_base'])}</strong><small>Realized HK${esc(report['realized_pnl_base'])}</small></div></article>

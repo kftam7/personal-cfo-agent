@@ -131,8 +131,8 @@ def render_report_dashboard(
       </div>
       <p class="muted">{esc(report['disclaimer'])}</p>
       <p class="downloads">
-        <a class="button" href="/report.md?month={esc(selected)}">Download Markdown packet</a>
-        <a class="button secondary" href="/report.csv?month={esc(selected)}">Download ledger CSV</a>
+        <a class="button" href="/expenses/report.md?month={esc(selected)}">Download Markdown packet</a>
+        <a class="button secondary" href="/expenses/report.csv?month={esc(selected)}">Download ledger CSV</a>
       </p>
     </section>
     """
