@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import html
 import io
+import logging
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -13,14 +14,14 @@ from core.graph import resume_run, start_run
 from core.pipeline import suggested_decision
 from core.money import cents, money
 from core.targets import expense_year_to_date, target_gap
-from core.uploads import save_upload
+from core.uploads import safe_upload_name, save_upload
 from core.viewer import verified_viewer
 from db import repository
 from phase1.report import build_monthly_report
 from phase2.graph import decide as decide_wealth
 from phase2.graph import start_run as start_wealth_run
 from phase2.report import build_wealth_report
-from phase2.service import DEMO_WEALTH_BASELINE
+from phase2.service import DEMO_WEALTH_BASELINE, start_wealth_uploads
 from ui.dashboard import render_report_dashboard
 from ui.wealth import render_wealth_report
 
@@ -972,16 +973,23 @@ async def upload_wealth(files: list[UploadFile] = File(default=[])) -> Response:
         return RedirectResponse("/wealth?notice=" + quote("Choose at least one wealth statement PDF or brokerage CSV."), status_code=303)
     if len(files) > MAX_UPLOAD_FILES:
         return RedirectResponse("/wealth?notice=" + quote(f"Upload at most {MAX_UPLOAD_FILES} files at a time."), status_code=303)
-    saved = []
+    uploads = []
     try:
         for upload in files:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
-            saved.append(str(save_upload(upload.filename or "wealth.pdf", data)))
-        result = start_wealth_run(saved, actor="user")
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise ValueError("Each upload must be 5 MB or smaller")
+            uploads.append((safe_upload_name(upload.filename or "wealth.pdf"), data))
+        result = start_wealth_uploads(uploads, actor="user")
     except ValueError as exc:
         return RedirectResponse("/wealth?notice=" + quote(str(exc)), status_code=303)
-    except Exception:
-        return RedirectResponse("/wealth?notice=" + quote("The wealth file could not be parsed."), status_code=303)
+    except Exception as exc:
+        logging.exception("Wealth upload failed")
+        detail = str(exc).strip() or exc.__class__.__name__
+        return RedirectResponse(
+            "/wealth?notice=" + quote(f"The wealth file could not be parsed. {detail}"),
+            status_code=303,
+        )
     notice = f"{len(result['created'])} wealth card(s) need a decision."
     if result["skipped"]:
         notice += " Some files were already ingested and were not counted again."

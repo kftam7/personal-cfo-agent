@@ -13,21 +13,32 @@ ROW_TYPES = {"holding", "cash", "trade", "dividend", "fee", "deposit", "withdraw
 
 
 def parse_wealth_file(path: Path) -> dict:
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
-        return parse_brokerage_csv(path)
-    if suffix == ".pdf":
-        from phase2.statements import parse_wealth_pdf
+    return parse_wealth_bytes(path.read_bytes(), path.name)
 
-        return parse_wealth_pdf(path)
-    raise ValueError(f"{path.name} must be a brokerage CSV or a wealth statement PDF")
+
+def parse_wealth_bytes(raw: bytes, filename: str) -> dict:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".csv":
+        return parse_brokerage_csv_bytes(raw, filename)
+    if suffix == ".pdf":
+        from phase2.statements import parse_wealth_bytes as parse_pdf_bytes
+
+        return parse_pdf_bytes(raw, filename)
+    raise ValueError(f"{filename} must be a brokerage CSV or a wealth statement PDF")
 
 
 def parse_brokerage_csv(path: Path) -> dict:
-    text = path.read_text(encoding="utf-8-sig")
+    return parse_brokerage_csv_bytes(path.read_bytes(), path.name)
+
+
+def parse_brokerage_csv_bytes(raw: bytes, filename: str) -> dict:
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{filename} is not a brokerage CSV. It needs a row_type column.") from exc
     reader = csv.DictReader(text.splitlines())
     if not reader.fieldnames or "row_type" not in reader.fieldnames:
-        raise ValueError(f"{path.name} is not a brokerage CSV. It needs a row_type column.")
+        raise ValueError(f"{filename} is not a brokerage CSV. It needs a row_type column.")
     holdings: list[dict] = []
     activity: list[dict] = []
     statement_dates: list[date] = []
@@ -37,16 +48,16 @@ def parse_brokerage_csv(path: Path) -> dict:
         if not kind:
             continue
         if kind not in ROW_TYPES:
-            raise ValueError(f"{path.name} line {index} has unknown row_type {kind}")
-        row_date = _parse_date(raw.get("as_of"), path.name, index)
+            raise ValueError(f"{filename} line {index} has unknown row_type {kind}")
+        row_date = _parse_date(raw.get("as_of"), filename, index)
         account = account or (raw.get("account") or "").strip()
         currency = (raw.get("currency") or "").strip().upper()
         if currency not in ALLOWED_CURRENCIES:
-            raise ValueError(f"{path.name} line {index} needs HKD, CNY, USD, or JPY")
+            raise ValueError(f"{filename} line {index} needs HKD, CNY, USD, or JPY")
         symbol = (raw.get("symbol") or "").strip()
         if not symbol:
-            raise ValueError(f"{path.name} line {index} is missing a symbol")
-        citation = f"{path.name}:line {index}"
+            raise ValueError(f"{filename} line {index} is missing a symbol")
+        citation = f"{filename}:line {index}"
         if kind in {"holding", "cash"}:
             quantity = money(raw.get("quantity") or ("1" if kind == "cash" else "0"))
             price = money(raw.get("price") or ("1" if kind == "cash" else "0"))
@@ -54,7 +65,7 @@ def parse_brokerage_csv(path: Path) -> dict:
             if kind == "cash" and amount == 0 and quantity and price:
                 amount = money(quantity * price)
             if kind == "holding" and (quantity <= 0 or price < 0):
-                raise ValueError(f"{path.name} line {index} needs a positive holding quantity")
+                raise ValueError(f"{filename} line {index} needs a positive holding quantity")
             statement_dates.append(row_date)
             holdings.append(
                 {
@@ -78,13 +89,13 @@ def parse_brokerage_csv(path: Path) -> dict:
             fee = money(raw.get("fee") or "0")
             if kind == "trade":
                 if side not in {"buy", "sell"}:
-                    raise ValueError(f"{path.name} line {index} trade needs side buy or sell")
+                    raise ValueError(f"{filename} line {index} trade needs side buy or sell")
                 if quantity <= 0 or price < 0:
-                    raise ValueError(f"{path.name} line {index} trade needs quantity and price")
+                    raise ValueError(f"{filename} line {index} trade needs quantity and price")
                 if amount == 0:
                     amount = money(quantity * price)
             elif amount == 0:
-                raise ValueError(f"{path.name} line {index} needs an amount")
+                raise ValueError(f"{filename} line {index} needs an amount")
             activity.append(
                 {
                     "kind": kind,
@@ -102,13 +113,13 @@ def parse_brokerage_csv(path: Path) -> dict:
                 }
             )
     if not holdings or not statement_dates:
-        raise ValueError(f"{path.name} has no holdings or cash rows")
+        raise ValueError(f"{filename} has no holdings or cash rows")
     if not account:
-        raise ValueError(f"{path.name} is missing an account")
+        raise ValueError(f"{filename} is missing an account")
     return {
         "as_of": max(statement_dates),
         "account": account,
-        "filename": path.name,
+        "filename": filename,
         "holdings": holdings,
         "activity": activity,
     }

@@ -9,26 +9,31 @@ from pathlib import Path
 from core.money import cents, money, to_base
 from db import repository
 from phase2.accounting import apply_activity, opening_from_statement, value_snapshot
-from phase2.parser import parse_wealth_file
+from phase2.parser import parse_wealth_bytes
 
 DEMO_WEALTH_BASELINE = "demo_wealth_baseline"
 
 
 def start_wealth_run(paths: list[Path], actor: str, auto_approve: bool = False) -> dict:
+    uploads = [(path.name, path.read_bytes()) for path in paths]
+    return start_wealth_uploads(uploads, actor, auto_approve=auto_approve)
+
+
+def start_wealth_uploads(uploads: list[tuple[str, bytes]], actor: str, auto_approve: bool = False) -> dict:
     repository.init_db()
     tenant = repository.get_tenant()
     tenant_id = str(tenant["id"])
     created = []
     skipped = []
-    for path in paths:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    for filename, raw in uploads:
+        digest = hashlib.sha256(raw).hexdigest()
         existing = repository.find_source_file(tenant_id, digest)
         if existing and repository.wealth_proposal_for_source(str(existing["id"])):
-            skipped.append(path.name)
+            skipped.append(filename)
             continue
         if existing:
             repository.discard_incomplete_source_file(str(existing["id"]))
-        statement = parse_wealth_file(path)
+        statement = parse_wealth_bytes(raw, filename)
         for currency, rate in (statement.get("fx_rates") or {}).items():
             repository.upsert_fx_rate(
                 tenant_id,
@@ -38,14 +43,14 @@ def start_wealth_run(paths: list[Path], actor: str, auto_approve: bool = False) 
                 statement["as_of"],
             )
         preview = preview_statement(tenant_id, statement)
-        source = repository.insert_wealth_source(tenant_id, path.name, digest, path.stat().st_size, actor)
+        source = repository.insert_wealth_source(tenant_id, filename, digest, len(raw), actor)
         proposal = repository.insert_wealth_proposal(
             tenant_id,
             str(source["id"]),
             statement["as_of"],
             statement["account"],
             preview,
-            f"{path.name}:{statement['as_of'].isoformat()}",
+            f"{filename}:{statement['as_of'].isoformat()}",
         )
         created.append(proposal)
         if auto_approve:

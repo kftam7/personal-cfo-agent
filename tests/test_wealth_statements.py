@@ -102,6 +102,21 @@ def test_bright_smart_splits_smashed_price_and_quantity():
     assert statement["as_of"] == date(2026, 11, 30)
 
 
+def test_binance_reads_holdings_when_the_name_runs_into_the_quantity():
+    smashed = BINANCE.replace("Bitcoin ", "Bitcoin").replace("Solana ", "Solana").replace("USDC 2", "USDC2")
+    statement = parse_wealth_text(smashed, "binance.pdf")
+    symbols = {row["symbol"] for row in statement["holdings"]}
+    assert symbols == {"BTC", "SOL", "CASH-USDC"}
+
+
+def test_bright_smart_reads_a_separated_price_and_quantity():
+    separated = BRIGHT.replace("10.50000012 12", "10.500000 12 12")
+    statement = parse_wealth_text(separated, "bright.pdf")
+    holding = next(row for row in statement["holdings"] if row["symbol"] == "ABCD")
+    assert holding["quantity"] == money("12")
+    assert holding["price"] == money("10.50")
+
+
 def test_binance_keeps_crypto_quantity_and_treats_usdc_as_cash():
     statement = parse_wealth_text(BINANCE, "binance.pdf")
     btc = next(row for row in statement["holdings"] if row["symbol"] == "BTC")

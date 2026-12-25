@@ -17,7 +17,15 @@ MONTHS = {
 
 
 def parse_wealth_pdf(path: Path) -> dict:
-    return parse_wealth_text(extract_pdf_text(path.read_bytes()), path.name)
+    return parse_wealth_bytes(path.read_bytes(), path.name)
+
+
+def parse_wealth_bytes(raw: bytes, filename: str) -> dict:
+    try:
+        text = extract_pdf_text(raw)
+    except Exception as exc:
+        raise ValueError(f"{filename} could not be read as a PDF statement") from exc
+    return parse_wealth_text(text, filename)
 
 
 def parse_wealth_text(text: str, filename: str) -> dict:
@@ -91,17 +99,26 @@ def _bright_smart(text: str, filename: str) -> dict:
     if cash:
         holdings.append(_cash("CASH-USD", "USD cash", cash.group(1), "USD", filename))
     section = text.split("Portfolio & Margin", 1)[-1]
+    seen = set()
     for match in re.finditer(
-        r"(?:^|\n)([A-Z0-9.]{1,10})\s+([A-Z][A-Z0-9 .&'/-]+?)\s+(\d+\.\d+)\s+(\d+)\s+([\d,]+\.\d+)",
+        r"(?:^|\n)([A-Z0-9.]{1,10})\s+([A-Z][A-Z0-9 .&'/-]+?)\s+(\d+\.\d+)\s+(\d+)(?:\s+\4)?\s+([\d,]+\.\d+)",
         section,
     ):
-        symbol, name, smashed, quantity, _market = match.groups()
-        if not smashed.endswith(quantity):
+        symbol, name, price_token, quantity, _market = match.groups()
+        if symbol in seen:
             continue
-        price = _price_before_quantity(smashed, quantity)
+        if price_token.endswith(quantity) and price_token != quantity:
+            price = _price_before_quantity(price_token, quantity)
+        elif re.fullmatch(r"\d+\.\d+", price_token):
+            price = price_token
+        else:
+            continue
+        seen.add(symbol)
         currency = _bright_currency(section, match.start())
         asset = "hk_equity" if currency == "HKD" else "us_equity"
         holdings.append(_holding(symbol, name.strip(), asset, quantity, price, currency, filename))
+    if re.search(r"\n[A-Z]{1,6}\s+[A-Z][A-Z0-9 .&'/-]+\s+\d+\.\d+", section) and not seen:
+        raise ValueError(f"{filename} lists a Bright Smart holding that could not be read")
     flags = ["Bright Smart statement does not show cost, so cost starts at the statement price."]
     return _statement(as_of, "Bright Smart", filename, holdings, [], flags, {})
 
@@ -140,10 +157,10 @@ def _binance_top_assets(text: str, filename: str) -> list[dict]:
     block = text.split("Asset Allocation Your Consolidated Top 10 Assets", 1)
     if len(block) < 2:
         return []
-    section = block[1].split("Page 2", 1)[0]
+    section = re.split(r"Page\s*2\b", block[1], maxsplit=1)[0]
     holdings = []
     for match in re.finditer(
-        r"\n([A-Z0-9]{2,10})\n[A-Za-z0-9 .]+\s+([\d.]+)\s+[\d.]+\s+/\s+[-\d.]+\s+\$([\d,]+\.\d+)",
+        r"\n([A-Z0-9]{2,10})\n[A-Za-z0-9 .]+?\s*([\d.]+)\s+[\d.]+\s*/\s*[-\d.]+\s*\$([\d,]+\.\d+)",
         section,
     ):
         holdings.append(_binance_asset(match.group(1), match.group(2), match.group(3), filename))
@@ -157,7 +174,7 @@ def _binance_crypto_holdings(text: str, filename: str) -> list[dict]:
     section = block[1].split("Stock Holdings", 1)[0]
     holdings = []
     for match in re.finditer(
-        r"\n([A-Z0-9]{2,10})\n[A-Za-z0-9 .]+\s+\$([\d,]+\.\d+)\s+\$[-\d,.]+\n\s+([\d.]+)\s+",
+        r"\n([A-Z0-9]{2,10})\n[A-Za-z0-9 .]+?\s*\$([\d,]+\.\d+)\s+\$[-\d,.]+\n\s*([\d.]+)\s+",
         section,
     ):
         holdings.append(_binance_asset(match.group(1), match.group(3), match.group(2), filename))
