@@ -439,6 +439,19 @@ def source_file_has_rows(source_file_id: str) -> bool:
 
 def discard_incomplete_source_file(source_file_id: str) -> None:
     with connect() as conn:
+        referenced = conn.execute(
+            """
+            SELECT 1 FROM proposals WHERE source_file_id = %s
+            UNION ALL
+            SELECT 1 FROM receipts WHERE source_file_id = %s
+            UNION ALL
+            SELECT 1 FROM wealth_proposals WHERE source_file_id = %s
+            LIMIT 1
+            """,
+            (source_file_id, source_file_id, source_file_id),
+        ).fetchone()
+        if referenced:
+            return
         conn.execute("DELETE FROM source_files WHERE id = %s", (source_file_id,))
 
 
@@ -705,7 +718,14 @@ def reset_expenses(tenant_id: str, actor: str, record: bool = True) -> None:
         ):
             conn.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant_id,))
         conn.execute(
-            "DELETE FROM source_files WHERE tenant_id = %s AND source_kind <> 'brokerage'",
+            """
+            DELETE FROM source_files
+            WHERE tenant_id = %s
+              AND source_kind <> 'brokerage'
+              AND NOT EXISTS (
+                SELECT 1 FROM wealth_proposals WHERE wealth_proposals.source_file_id = source_files.id
+              )
+            """,
             (tenant_id,),
         )
         conn.execute(
@@ -758,7 +778,13 @@ def reset_wealth(tenant_id: str, actor: str, record: bool = True) -> None:
         ):
             conn.execute(f"DELETE FROM {table} WHERE tenant_id = %s", (tenant_id,))
         conn.execute(
-            "DELETE FROM source_files WHERE tenant_id = %s AND source_kind = 'brokerage'",
+            """
+            DELETE FROM source_files
+            WHERE tenant_id = %s
+              AND source_kind = 'brokerage'
+              AND NOT EXISTS (SELECT 1 FROM proposals WHERE proposals.source_file_id = source_files.id)
+              AND NOT EXISTS (SELECT 1 FROM receipts WHERE receipts.source_file_id = source_files.id)
+            """,
             (tenant_id,),
         )
         conn.execute(

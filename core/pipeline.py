@@ -44,11 +44,9 @@ def ingest_files(
                 skipped.append({"filename": path.name, "reason": "identical file already ingested", "file_id": str(existing["id"])})
                 repository.audit(conn, tenant_id, "idempotent_skip", "source_file", existing["id"], actor, {"filename": path.name})
                 continue
-            if existing:
-                # A timed-out upload can record the file before any approval card is stored.
-                repository.discard_incomplete_source_file(str(existing["id"]))
             kind = detect_source_kind(path.name)
-            source = repository.insert_source_file(conn, tenant_id, path.name, kind, digest, path.stat().st_size, "parsed")
+            # A timed-out upload, or the other desk, can already own this digest. Reuse that row instead of deleting it.
+            source = existing or repository.insert_source_file(conn, tenant_id, path.name, kind, digest, path.stat().st_size, "parsed")
             repository.append_event(
                 conn,
                 tenant_id,

@@ -31,8 +31,6 @@ def start_wealth_uploads(uploads: list[tuple[str, bytes]], actor: str, auto_appr
         if existing and repository.wealth_proposal_for_source(str(existing["id"])):
             skipped.append(filename)
             continue
-        if existing:
-            repository.discard_incomplete_source_file(str(existing["id"]))
         statement = parse_wealth_bytes(raw, filename)
         for currency, rate in (statement.get("fx_rates") or {}).items():
             repository.upsert_fx_rate(
@@ -43,7 +41,8 @@ def start_wealth_uploads(uploads: list[tuple[str, bytes]], actor: str, auto_appr
                 statement["as_of"],
             )
         preview = preview_statement(tenant_id, statement)
-        source = repository.insert_wealth_source(tenant_id, filename, digest, len(raw), actor)
+        # Expenses and wealth share one source-file row per digest. Reuse it when the other desk already stored the bytes.
+        source = existing or repository.insert_wealth_source(tenant_id, filename, digest, len(raw), actor)
         proposal = repository.insert_wealth_proposal(
             tenant_id,
             str(source["id"]),

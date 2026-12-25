@@ -1,3 +1,5 @@
+import hashlib
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -34,6 +36,50 @@ def test_weighted_average_buy_updates_cost_and_quantity():
     assert lots["0700.HK"]["quantity"] == money("150")
     assert lots["0700.HK"]["cost_total"] == money("59518")
     assert realized == money("0")
+
+
+def test_wealth_upload_reuses_a_file_expenses_already_stored():
+    tenant = repository.get_tenant()
+    tenant_id = str(tenant["id"])
+    repository.reset_ledger(tenant_id, actor="test")
+    sample = SAMPLES_DIR / "wealth" / "2026-10-futu.csv"
+    digest = hashlib.sha256(sample.read_bytes()).hexdigest()
+    with repository.connect() as conn:
+        source = repository.insert_source_file(
+            conn, tenant_id, sample.name, "generic", digest, sample.stat().st_size, "parsed"
+        )
+        run = repository.create_run(tenant_id, {})
+        conn.execute(
+            """
+            INSERT INTO proposals (
+                tenant_id, run_id, source_file_id, source_kind, source_row_key, occurred_at,
+                merchant_raw, merchant_normalized, description, amount, currency,
+                fx_rate, fx_source, fx_source_date, amount_base, category, account,
+                direction, classification, classification_reason, confidence, citation,
+                extractor, status, flags, raw
+            ) VALUES (
+                %s, %s, %s, 'generic', 'shared-file', %s,
+                'statement', 'statement', 'same bytes already used by expenses', 1, 'HKD',
+                1, 'identity', %s, 1, 'other', 'cash',
+                'out', 'expense', 'test', 1, 'test',
+                'test', 'pending', '[]'::jsonb, '{}'::jsonb
+            )
+            """,
+            (tenant_id, run["id"], source["id"], datetime.now(timezone.utc), datetime.now(timezone.utc).date()),
+        )
+    result = start_run([str(sample)], actor="test")
+    assert len(result["created"]) == 1
+    kept = repository.find_source_file(tenant_id, digest)
+    assert str(kept["id"]) == str(source["id"])
+    with repository.connect() as conn:
+        expense = conn.execute(
+            "SELECT 1 FROM proposals WHERE source_file_id = %s",
+            (source["id"],),
+        ).fetchone()
+    assert expense
+    repository.reset_wealth(tenant_id, actor="test")
+    assert repository.find_source_file(tenant_id, digest)
+    repository.reset_expenses(tenant_id, actor="test")
 
 
 def test_november_sample_waits_for_approval_and_report_states_assumptions():
