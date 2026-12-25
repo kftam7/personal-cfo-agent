@@ -1,0 +1,9 @@
+row_type,as_of,account,symbol,name,asset_class,side,quantity,price,cost_price,amount,currency,fee
+trade,2026-11-12,Futu,0700.HK,Tencent,hk_equity,buy,50,430.00,,21500.00,HKD,18.00
+dividend,2026-11-20,Futu,0700.HK,Tencent,hk_equity,,,,,300.00,HKD,
+fee,2026-11-12,Futu,0700.HK,Tencent trade fee,hk_equity,,,,,18.00,HKD,
+holding,2026-11-30,Futu,0700.HK,Tencent,hk_equity,,150,445.00,,,HKD,
+holding,2026-11-30,Futu,2800.HK,Tracker Fund,hk_equity,,400,18.10,,,HKD,
+holding,2026-11-30,Futu,AAPL,Apple,us_equity,,10,188.00,,,USD,
+cash,2026-11-30,Futu,CASH-HKD,Hong Kong dollar cash,cash,,,,,18782.00,HKD,
+cash,2026-11-30,Futu,CASH-USD,US dollar cash,cash,,,,,500.00,USD,

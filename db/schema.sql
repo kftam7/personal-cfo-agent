@@ -186,6 +186,90 @@ CREATE TABLE IF NOT EXISTS monthly_reports (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS allocation_targets (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    asset_class text NOT NULL,
+    target_weight numeric(8, 6) NOT NULL,
+    UNIQUE (tenant_id, asset_class)
+);
+
+CREATE TABLE IF NOT EXISTS wealth_proposals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    source_file_id uuid REFERENCES source_files(id),
+    as_of date NOT NULL,
+    account text NOT NULL,
+    status text NOT NULL DEFAULT 'pending',
+    payload jsonb NOT NULL,
+    citation text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    proposal_id uuid REFERENCES wealth_proposals(id),
+    as_of date NOT NULL,
+    account text NOT NULL,
+    market_value_base numeric(18, 4) NOT NULL,
+    cost_basis_base numeric(18, 4) NOT NULL,
+    cash_base numeric(18, 4) NOT NULL,
+    realized_pnl_base numeric(18, 4) NOT NULL,
+    unrealized_pnl_base numeric(18, 4) NOT NULL,
+    currency char(3) NOT NULL DEFAULT 'HKD',
+    status text NOT NULL DEFAULT 'approved',
+    citation text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, account, as_of)
+);
+
+CREATE TABLE IF NOT EXISTS holdings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    snapshot_id uuid NOT NULL REFERENCES portfolio_snapshots(id),
+    symbol text NOT NULL,
+    name text NOT NULL,
+    asset_class text NOT NULL,
+    quantity numeric(18, 6) NOT NULL,
+    price numeric(18, 6) NOT NULL,
+    cost_price numeric(18, 6) NOT NULL,
+    currency char(3) NOT NULL,
+    fx_rate numeric(18, 8) NOT NULL,
+    fx_source text NOT NULL,
+    fx_source_date date NOT NULL,
+    market_value_base numeric(18, 4) NOT NULL,
+    cost_basis_base numeric(18, 4) NOT NULL,
+    citation text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investment_activity (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    snapshot_id uuid NOT NULL REFERENCES portfolio_snapshots(id),
+    occurred_on date NOT NULL,
+    kind text NOT NULL,
+    symbol text NOT NULL,
+    quantity numeric(18, 6) NOT NULL DEFAULT 0,
+    price numeric(18, 6) NOT NULL DEFAULT 0,
+    amount numeric(18, 4) NOT NULL,
+    currency char(3) NOT NULL,
+    fee numeric(18, 4) NOT NULL DEFAULT 0,
+    amount_base numeric(18, 4) NOT NULL,
+    citation text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wealth_reports (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES tenants(id),
+    as_of date NOT NULL,
+    body jsonb NOT NULL,
+    markdown text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS proposals_tenant_status_idx ON proposals (tenant_id, status);
 CREATE INDEX IF NOT EXISTS ledger_tenant_occurred_idx ON ledger_entries (tenant_id, occurred_at);
 CREATE INDEX IF NOT EXISTS audit_tenant_created_idx ON audit_log (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS wealth_proposals_tenant_status_idx ON wealth_proposals (tenant_id, status);
+CREATE INDEX IF NOT EXISTS snapshots_tenant_asof_idx ON portfolio_snapshots (tenant_id, as_of);

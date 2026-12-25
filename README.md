@@ -1,6 +1,6 @@
 # Ledger Desk
 
-Phase 1 of a learning-focused financial reconciliation agent. It ingests expense statements, applies deterministic matching rules, pauses for human approval, and writes an append-only ledger with a monthly expense report.
+A learning-focused financial reconciliation and wealth-tracking agent. Phase 1 ingests expense statements, pauses for human approval, and writes an append-only ledger with a monthly expense report. Phase 2 ingests brokerage CSVs, pauses for approval, and writes portfolio snapshots with a wealth report.
 
 This is not a money-moving or advice-giving system. Report notes are observations from approved rows.
 
@@ -15,7 +15,14 @@ This is not a money-moving or advice-giving system. Report notes are observation
 - Shows a graphical monthly report from approved ledger rows: spend, category bars, share of spend, recent trend, and flags
 - Exports a Markdown packet and ledger CSV
 
-Phase 2 wealth tracking is not implemented yet.
+## What Phase 2 does
+
+- Parses a brokerage CSV of holdings, cash, trades, dividends, fees, deposits, and withdrawals
+- Rolls weighted-average cost basis forward and calculates realized and unrealized P&L in Python
+- Requires approval before a portfolio snapshot is stored, except the explicit October wealth baseline rule
+- Shows allocation versus target, time-weighted and money-weighted returns, and scenario paths with stated assumptions
+- Labels trajectory notes as observations, not personalized advice
+- Exports a Markdown packet and holdings CSV
 
 ## Run locally
 
@@ -57,4 +64,6 @@ pytest
 - `db/schema.sql` — multi-tenant event log, proposals, ledger, corrections, audit
 - `main.py` — web entrypoint for the approval cards and reports
 - `ui/app.py` — optional Streamlit view of the same flow
+- `phase2/` — brokerage parsing, cost basis, returns, and scenario paths
 - `samples/` — October baseline and November statements
+- `samples/wealth/` — October and November brokerage samples

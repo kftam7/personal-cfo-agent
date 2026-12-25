@@ -1,0 +1,138 @@
+"""Ingest brokerage CSVs, pause for approval, and store snapshots."""
+
+from __future__ import annotations
+
+import hashlib
+from decimal import Decimal
+from pathlib import Path
+
+from core.money import cents, money, to_base
+from db import repository
+from phase2.accounting import apply_activity, value_snapshot
+from phase2.parser import parse_brokerage_csv
+
+DEMO_WEALTH_BASELINE = "demo_wealth_baseline"
+
+
+def start_wealth_run(paths: list[Path], actor: str, auto_approve: bool = False) -> dict:
+    repository.init_db()
+    tenant = repository.get_tenant()
+    tenant_id = str(tenant["id"])
+    created = []
+    skipped = []
+    for path in paths:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        existing = repository.find_source_file(tenant_id, digest)
+        if existing and repository.wealth_proposal_for_source(str(existing["id"])):
+            skipped.append(path.name)
+            continue
+        if existing:
+            repository.discard_incomplete_source_file(str(existing["id"]))
+        statement = parse_brokerage_csv(path)
+        preview = preview_statement(tenant_id, statement)
+        source = repository.insert_wealth_source(tenant_id, path.name, digest, path.stat().st_size, actor)
+        proposal = repository.insert_wealth_proposal(
+            tenant_id,
+            str(source["id"]),
+            statement["as_of"],
+            statement["account"],
+            preview,
+            f"{path.name}:{statement['as_of'].isoformat()}",
+        )
+        created.append(proposal)
+        if auto_approve:
+            approve_wealth_proposal(tenant_id, str(proposal["id"]), actor)
+    return {
+        "created": created,
+        "skipped": skipped,
+        "pending": repository.list_wealth_pending(tenant_id),
+    }
+
+
+def preview_statement(tenant_id: str, statement: dict) -> dict:
+    prior_holdings = repository.latest_security_lots(tenant_id, statement["account"], statement["as_of"])
+    opening = prior_holdings or [
+        row for row in statement["holdings"] if row["kind"] == "holding"
+    ]
+    lots, realized_native = apply_activity(opening, statement["activity"])
+    valued = value_snapshot(statement, lots, lambda currency, on_date: repository.fx_lookup(tenant_id, currency, on_date))
+    realized_base = money("0")
+    external = money("0")
+    activity_rows = []
+    for row in statement["activity"]:
+        rate, source, source_date = repository.fx_lookup(tenant_id, row["currency"], row["occurred_on"])
+        amount_base = to_base(row["amount"], rate)
+        activity_rows.append({**_json_activity(row), "amount_base": str(amount_base), "fx_rate": str(rate), "fx_source": source, "fx_source_date": source_date.isoformat()})
+        if row["kind"] == "deposit":
+            external = cents(external + amount_base)
+        elif row["kind"] == "withdrawal":
+            external = cents(external - amount_base)
+        if row["kind"] == "trade" and row["side"] == "sell":
+            realized_base = cents(realized_base + to_base(realized_native, rate))
+    # Realized P&L is computed in trade currency inside apply_activity. Convert the
+    # combined figure with the statement currency of the sold lots when they share one currency.
+    if realized_native and not realized_base:
+        currencies = {row["currency"] for row in statement["activity"] if row["kind"] == "trade" and row["side"] == "sell"}
+        currency = next(iter(currencies), "HKD")
+        rate, _, _ = repository.fx_lookup(tenant_id, currency, statement["as_of"])
+        realized_base = to_base(realized_native, rate)
+    payload = {
+        "as_of": statement["as_of"].isoformat(),
+        "account": statement["account"],
+        "filename": statement["filename"],
+        "market_value_base": str(valued["market_value_base"]),
+        "cost_basis_base": str(valued["cost_basis_base"]),
+        "cash_base": str(valued["cash_base"]),
+        "unrealized_pnl_base": str(valued["unrealized_pnl_base"]),
+        "realized_pnl_base": str(realized_base),
+        "external_flow_base": str(external),
+        "flags": valued["flags"],
+        "holdings": [_json_holding(row) for row in valued["holdings"]],
+        "activity": activity_rows,
+    }
+    return payload
+
+
+def approve_wealth_proposal(tenant_id: str, proposal_id: str, actor: str) -> None:
+    proposal = repository.get_wealth_proposal(tenant_id, proposal_id)
+    if proposal is None or proposal["status"] != "pending":
+        raise ValueError("Wealth card not found")
+    repository.post_wealth_snapshot(tenant_id, proposal, actor)
+
+
+def reject_wealth_proposal(tenant_id: str, proposal_id: str, actor: str) -> None:
+    repository.set_wealth_proposal_status(tenant_id, proposal_id, "rejected", actor)
+
+
+def _json_holding(row: dict) -> dict:
+    return {
+        "symbol": row["symbol"],
+        "name": row["name"],
+        "asset_class": row["asset_class"],
+        "quantity": str(row["quantity"]),
+        "price": str(row["price"]),
+        "cost_price": str(row["cost_price"]),
+        "currency": row["currency"],
+        "fx_rate": str(row["fx_rate"]),
+        "fx_source": row["fx_source"],
+        "fx_source_date": row["fx_source_date"].isoformat(),
+        "market_value_base": str(row["market_value_base"]),
+        "cost_basis_base": str(row["cost_basis_base"]),
+        "citation": row["citation"],
+        "kind": row["kind"],
+    }
+
+
+def _json_activity(row: dict) -> dict:
+    return {
+        "kind": row["kind"],
+        "side": row.get("side") or "",
+        "occurred_on": row["occurred_on"].isoformat(),
+        "symbol": row["symbol"],
+        "quantity": str(row["quantity"]),
+        "price": str(row["price"]),
+        "amount": str(row["amount"]),
+        "fee": str(row["fee"]),
+        "currency": row["currency"],
+        "citation": row["citation"],
+    }

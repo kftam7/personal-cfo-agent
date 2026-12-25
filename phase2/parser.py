@@ -1,0 +1,111 @@
+"""Parse the Ledger Desk brokerage CSV used for Phase 2 samples and uploads."""
+
+from __future__ import annotations
+
+import csv
+from datetime import date, datetime
+from pathlib import Path
+
+from core.money import money
+
+ALLOWED_CURRENCIES = {"HKD", "CNY", "USD"}
+ROW_TYPES = {"holding", "cash", "trade", "dividend", "fee", "deposit", "withdrawal"}
+
+
+def parse_brokerage_csv(path: Path) -> dict:
+    text = path.read_text(encoding="utf-8-sig")
+    reader = csv.DictReader(text.splitlines())
+    if not reader.fieldnames or "row_type" not in reader.fieldnames:
+        raise ValueError(f"{path.name} is not a brokerage CSV. It needs a row_type column.")
+    holdings: list[dict] = []
+    activity: list[dict] = []
+    statement_dates: list[date] = []
+    account = ""
+    for index, raw in enumerate(reader, start=2):
+        kind = (raw.get("row_type") or "").strip().lower()
+        if not kind:
+            continue
+        if kind not in ROW_TYPES:
+            raise ValueError(f"{path.name} line {index} has unknown row_type {kind}")
+        row_date = _parse_date(raw.get("as_of"), path.name, index)
+        account = account or (raw.get("account") or "").strip()
+        currency = (raw.get("currency") or "").strip().upper()
+        if currency not in ALLOWED_CURRENCIES:
+            raise ValueError(f"{path.name} line {index} needs HKD, CNY, or USD")
+        symbol = (raw.get("symbol") or "").strip()
+        if not symbol:
+            raise ValueError(f"{path.name} line {index} is missing a symbol")
+        citation = f"{path.name}:line {index}"
+        if kind in {"holding", "cash"}:
+            quantity = money(raw.get("quantity") or ("1" if kind == "cash" else "0"))
+            price = money(raw.get("price") or ("1" if kind == "cash" else "0"))
+            amount = money(raw.get("amount") or "0")
+            if kind == "cash" and amount == 0 and quantity and price:
+                amount = money(quantity * price)
+            if kind == "holding" and (quantity <= 0 or price < 0):
+                raise ValueError(f"{path.name} line {index} needs a positive holding quantity")
+            statement_dates.append(row_date)
+            holdings.append(
+                {
+                    "symbol": symbol,
+                    "name": (raw.get("name") or symbol).strip(),
+                    "asset_class": (raw.get("asset_class") or ("cash" if kind == "cash" else "other")).strip(),
+                    "quantity": quantity if kind == "holding" else money("1"),
+                    "price": price if kind == "holding" else amount,
+                    "cost_price": money(raw.get("cost_price") or "0"),
+                    "cash_amount": amount if kind == "cash" else money("0"),
+                    "currency": currency,
+                    "kind": kind,
+                    "citation": citation,
+                }
+            )
+        else:
+            side = (raw.get("side") or "").strip().lower()
+            quantity = money(raw.get("quantity") or "0")
+            price = money(raw.get("price") or "0")
+            amount = money(raw.get("amount") or "0")
+            fee = money(raw.get("fee") or "0")
+            if kind == "trade":
+                if side not in {"buy", "sell"}:
+                    raise ValueError(f"{path.name} line {index} trade needs side buy or sell")
+                if quantity <= 0 or price < 0:
+                    raise ValueError(f"{path.name} line {index} trade needs quantity and price")
+                if amount == 0:
+                    amount = money(quantity * price)
+            elif amount == 0:
+                raise ValueError(f"{path.name} line {index} needs an amount")
+            activity.append(
+                {
+                    "kind": kind,
+                    "side": side,
+                    "occurred_on": row_date,
+                    "symbol": symbol,
+                    "name": (raw.get("name") or symbol).strip(),
+                    "asset_class": (raw.get("asset_class") or "other").strip(),
+                    "quantity": quantity,
+                    "price": price,
+                    "amount": amount,
+                    "fee": fee,
+                    "currency": currency,
+                    "citation": citation,
+                }
+            )
+    if not holdings or not statement_dates:
+        raise ValueError(f"{path.name} has no holdings or cash rows")
+    if not account:
+        raise ValueError(f"{path.name} is missing an account")
+    return {
+        "as_of": max(statement_dates),
+        "account": account,
+        "filename": path.name,
+        "holdings": holdings,
+        "activity": activity,
+    }
+
+
+def _parse_date(value: str | None, filename: str, line: int) -> date:
+    text = (value or "").strip()
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"{filename} line {line} needs as_of as YYYY-MM-DD") from exc

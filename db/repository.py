@@ -122,6 +122,15 @@ def init_db() -> None:
                     """,
                     (tenant_id, merchant, note, embed_text(merchant + " " + note)),
                 )
+        for asset_class, weight in (("hk_equity", "0.45"), ("us_equity", "0.25"), ("cash", "0.30")):
+            conn.execute(
+                """
+                INSERT INTO allocation_targets (tenant_id, asset_class, target_weight)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (tenant_id, asset_class) DO NOTHING
+                """,
+                (tenant_id, asset_class, weight),
+            )
 
 
 def get_tenant() -> dict:
@@ -568,6 +577,11 @@ def reset_ledger(tenant_id: str, actor: str) -> None:
             "ledger_entries",
             "proposals",
             "reconciliation_runs",
+            "holdings",
+            "investment_activity",
+            "portfolio_snapshots",
+            "wealth_proposals",
+            "wealth_reports",
             "source_files",
             "monthly_reports",
             "audit_log",
@@ -600,6 +614,253 @@ def save_report(tenant_id: str, year: int, month: int, body: dict, markdown: str
             (tenant_id, year, month, Json(body), markdown),
         )
         audit(conn, tenant_id, "report_generated", "monthly_report", f"{year}-{month:02d}", "system", {"year": year, "month": month})
+
+
+def find_source_file(tenant_id: str, digest: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT * FROM source_files WHERE tenant_id = %s AND content_sha256 = %s",
+            (tenant_id, digest),
+        ).fetchone()
+
+
+def wealth_proposal_for_source(source_file_id: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT * FROM wealth_proposals WHERE source_file_id = %s ORDER BY created_at DESC LIMIT 1",
+            (source_file_id,),
+        ).fetchone()
+
+
+def insert_wealth_source(tenant_id: str, filename: str, digest: str, size: int, actor: str) -> dict:
+    with connect() as conn:
+        source = insert_source_file(conn, tenant_id, filename, "brokerage", digest, size, "parsed")
+        append_event(conn, tenant_id, "WealthFileIngested", "source_file", str(source["id"]), {"filename": filename}, actor)
+        audit(conn, tenant_id, "wealth_file_ingested", "source_file", str(source["id"]), actor, {"filename": filename})
+        return source
+
+
+def insert_wealth_proposal(tenant_id: str, source_file_id: str, as_of, account: str, payload: dict, citation: str) -> dict:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            INSERT INTO wealth_proposals (tenant_id, source_file_id, as_of, account, payload, citation)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            (tenant_id, source_file_id, as_of, account, Json(payload), citation),
+        ).fetchone()
+        audit(conn, tenant_id, "wealth_card_created", "wealth_proposal", str(row["id"]), "system", {"as_of": str(as_of)})
+        return row
+
+
+def list_wealth_pending(tenant_id: str) -> list[dict]:
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT * FROM wealth_proposals
+            WHERE tenant_id = %s AND status = 'pending'
+            ORDER BY as_of, account
+            """,
+            (tenant_id,),
+        ).fetchall()
+
+
+def get_wealth_proposal(tenant_id: str, proposal_id: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT * FROM wealth_proposals WHERE tenant_id = %s AND id = %s",
+            (tenant_id, proposal_id),
+        ).fetchone()
+
+
+def set_wealth_proposal_status(tenant_id: str, proposal_id: str, status: str, actor: str) -> None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            UPDATE wealth_proposals SET status = %s
+            WHERE tenant_id = %s AND id = %s AND status = 'pending'
+            RETURNING *
+            """,
+            (status, tenant_id, proposal_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Wealth card not found")
+        audit(conn, tenant_id, status, "wealth_proposal", proposal_id, actor, {"as_of": str(row["as_of"])})
+        append_event(conn, tenant_id, "WealthDecision", "wealth_proposal", proposal_id, {"status": status}, actor)
+
+
+def latest_security_lots(tenant_id: str, account: str, before) -> list[dict]:
+    with connect() as conn:
+        snapshot = conn.execute(
+            """
+            SELECT id FROM portfolio_snapshots
+            WHERE tenant_id = %s AND account = %s AND as_of < %s AND status = 'approved'
+            ORDER BY as_of DESC
+            LIMIT 1
+            """,
+            (tenant_id, account, before),
+        ).fetchone()
+        if snapshot is None:
+            return []
+        rows = conn.execute(
+            """
+            SELECT symbol, name, asset_class, quantity, cost_price, currency
+            FROM holdings
+            WHERE snapshot_id = %s AND asset_class <> 'cash'
+            """,
+            (snapshot["id"],),
+        ).fetchall()
+    return [
+        {
+            "symbol": row["symbol"],
+            "name": row["name"],
+            "asset_class": row["asset_class"],
+            "quantity": money(row["quantity"]),
+            "cost_price": money(row["cost_price"]),
+            "currency": row["currency"],
+            "kind": "holding",
+        }
+        for row in rows
+    ]
+
+
+def post_wealth_snapshot(tenant_id: str, proposal: dict, actor: str) -> dict:
+    payload = proposal["payload"]
+    with connect() as conn:
+        locked = conn.execute(
+            "SELECT * FROM wealth_proposals WHERE tenant_id = %s AND id = %s FOR UPDATE",
+            (tenant_id, proposal["id"]),
+        ).fetchone()
+        if locked is None or locked["status"] != "pending":
+            raise ValueError("Wealth card not found")
+        snapshot = conn.execute(
+            """
+            INSERT INTO portfolio_snapshots (
+                tenant_id, proposal_id, as_of, account, market_value_base, cost_basis_base,
+                cash_base, realized_pnl_base, unrealized_pnl_base, citation
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            (
+                tenant_id,
+                proposal["id"],
+                proposal["as_of"],
+                proposal["account"],
+                payload["market_value_base"],
+                payload["cost_basis_base"],
+                payload["cash_base"],
+                payload["realized_pnl_base"],
+                payload["unrealized_pnl_base"],
+                proposal["citation"],
+            ),
+        ).fetchone()
+        for row in payload["holdings"]:
+            conn.execute(
+                """
+                INSERT INTO holdings (
+                    tenant_id, snapshot_id, symbol, name, asset_class, quantity, price, cost_price,
+                    currency, fx_rate, fx_source, fx_source_date, market_value_base, cost_basis_base, citation
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    tenant_id,
+                    snapshot["id"],
+                    row["symbol"],
+                    row["name"],
+                    row["asset_class"],
+                    row["quantity"],
+                    row["price"],
+                    row["cost_price"],
+                    row["currency"],
+                    row["fx_rate"],
+                    row["fx_source"],
+                    row["fx_source_date"],
+                    row["market_value_base"],
+                    row["cost_basis_base"],
+                    row["citation"],
+                ),
+            )
+        for row in payload["activity"]:
+            conn.execute(
+                """
+                INSERT INTO investment_activity (
+                    tenant_id, snapshot_id, occurred_on, kind, symbol, quantity, price,
+                    amount, currency, fee, amount_base, citation
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    tenant_id,
+                    snapshot["id"],
+                    row["occurred_on"],
+                    row["kind"],
+                    row["symbol"],
+                    row["quantity"],
+                    row["price"],
+                    row["amount"],
+                    row["currency"],
+                    row["fee"],
+                    row["amount_base"],
+                    row["citation"],
+                ),
+            )
+        conn.execute(
+            "UPDATE wealth_proposals SET status = 'approved' WHERE id = %s",
+            (proposal["id"],),
+        )
+        append_event(
+            conn,
+            tenant_id,
+            "SnapshotPosted",
+            "portfolio_snapshot",
+            str(snapshot["id"]),
+            {"as_of": str(proposal["as_of"]), "market_value_base": payload["market_value_base"]},
+            actor,
+        )
+        audit(conn, tenant_id, "approved", "wealth_proposal", str(proposal["id"]), actor, {"snapshot_id": str(snapshot["id"])})
+        return snapshot
+
+
+def list_snapshots(tenant_id: str) -> list[dict]:
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT s.*, p.payload
+            FROM portfolio_snapshots s
+            LEFT JOIN wealth_proposals p ON p.id = s.proposal_id
+            WHERE s.tenant_id = %s AND s.status = 'approved'
+            ORDER BY s.as_of
+            """,
+            (tenant_id,),
+        ).fetchall()
+
+
+def list_holdings(snapshot_id: str) -> list[dict]:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT * FROM holdings WHERE snapshot_id = %s ORDER BY asset_class, symbol",
+            (snapshot_id,),
+        ).fetchall()
+
+
+def allocation_targets(tenant_id: str) -> dict[str, Decimal]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT asset_class, target_weight FROM allocation_targets WHERE tenant_id = %s",
+            (tenant_id,),
+        ).fetchall()
+    return {row["asset_class"]: money(row["target_weight"]) for row in rows}
+
+
+def save_wealth_report(tenant_id: str, as_of, body: dict, markdown: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO wealth_reports (tenant_id, as_of, body, markdown)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (tenant_id, as_of, Json(body), markdown),
+        )
 
 
 def _jsonable(value: Any) -> Any:

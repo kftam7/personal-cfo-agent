@@ -1,0 +1,6 @@
+row_type,as_of,account,symbol,name,asset_class,side,quantity,price,cost_price,amount,currency,fee
+holding,2026-10-31,Futu,0700.HK,Tencent,hk_equity,,100,420.00,380.00,,HKD,
+holding,2026-10-31,Futu,2800.HK,Tracker Fund,hk_equity,,400,18.40,17.20,,HKD,
+holding,2026-10-31,Futu,AAPL,Apple,us_equity,,10,195.00,180.00,,USD,
+cash,2026-10-31,Futu,CASH-HKD,Hong Kong dollar cash,cash,,1,1,1,40000.00,HKD,
+cash,2026-10-31,Futu,CASH-USD,US dollar cash,cash,,1,1,1,500.00,USD,

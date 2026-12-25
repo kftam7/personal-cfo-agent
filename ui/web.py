@@ -16,7 +16,12 @@ from core.uploads import save_upload
 from core.viewer import verified_viewer
 from db import repository
 from phase1.report import build_monthly_report
+from phase2.graph import decide as decide_wealth
+from phase2.graph import start_run as start_wealth_run
+from phase2.report import build_wealth_report
+from phase2.service import DEMO_WEALTH_BASELINE
 from ui.dashboard import render_report_dashboard
+from ui.wealth import render_wealth_report
 
 app = FastAPI(title="Ledger Desk")
 
@@ -24,6 +29,8 @@ NAV = [
     ("/", "Ingest"),
     ("/queue", "Approval queue"),
     ("/report", "Monthly report"),
+    ("/wealth", "Wealth"),
+    ("/wealth/report", "Wealth report"),
     ("/ledger", "Ledger"),
     ("/audit", "Audit log"),
 ]
@@ -31,6 +38,10 @@ NAV = [
 
 def esc(value: object) -> str:
     return html.escape("" if value is None else str(value))
+
+
+def waiting_count(tenant_id: str) -> int:
+    return len(repository.list_pending(tenant_id)) + len(repository.list_wealth_pending(tenant_id))
 
 
 def boot() -> dict:
@@ -178,7 +189,7 @@ def page(title: str, body: str, pending_count: int, notice: str = "", show_title
     .panel {{ padding: 1.1rem; }}
     .chart-grid .panel {{ flex: 1 1 320px; }}
     .trend-panel {{ margin-bottom: 1rem; }}
-    .bar-row {{ display: grid; grid-template-columns: 6.6rem minmax(3.5rem, 1fr) 6.5rem 2.8rem; align-items: center; gap: 0.55rem; margin: 0.55rem 0; }}
+    .bar-row {{ display: grid; grid-template-columns: 9.2rem minmax(3.5rem, 1fr) 6.5rem 5.6rem; align-items: center; gap: 0.55rem; margin: 0.55rem 0; }}
     .bar-row strong {{ text-align: right; white-space: nowrap; }}
     .bar-track {{ height: 0.7rem; background: #edf1f7; border-radius: 999px; overflow: hidden; }}
     .bar-track i {{ display: block; height: 100%; border-radius: inherit; }}
@@ -189,7 +200,8 @@ def page(title: str, body: str, pending_count: int, notice: str = "", show_title
     .legend {{ list-style: none; padding: 0; margin: 0; }}
     .legend li {{ display: flex; gap: 0.45rem; align-items: center; margin: 0.25rem 0; }}
     .legend i {{ width: 0.7rem; height: 0.7rem; border-radius: 99px; display: inline-block; }}
-    .trend {{ width: 100%; height: auto; }}
+    .trend, .wealth-trend {{ width: 100%; height: auto; }}
+    .wealth-trend line {{ stroke: #8b95a7; }}
     .trend polyline {{ fill: none; stroke: var(--blue); stroke-width: 3; }}
     .trend circle {{ fill: white; stroke: var(--blue); stroke-width: 3; }}
     .trend text {{ fill: var(--muted); font-size: 13px; }}
@@ -202,7 +214,7 @@ def page(title: str, body: str, pending_count: int, notice: str = "", show_title
     .flag.warn {{ border-color: #f0c9c9; }}
     .downloads {{ flex-wrap: wrap; }}
     @media (max-width: 760px) {{
-      table {{ display: block; overflow-x: auto; }}
+      table {{ display: block; overflow-x: auto; white-space: nowrap; }}
       .report-hero, .hero-actions {{ flex-direction: column; align-items: stretch; }}
       .bar-row {{ grid-template-columns: 1fr auto auto; }}
       .bar-row span {{ grid-column: 1; grid-row: 1; }}
@@ -280,12 +292,12 @@ def ingest_page(request: Request) -> HTMLResponse:
     </form>
     <form class="card" method="post" action="/reset">
       <h2>Reset data</h2>
-      <p>Clears uploaded statements, the approval queue, the ledger, and the audit log so you can try again. FX rates and merchant notes stay.</p>
+      <p>Clears uploaded statements, both approval queues, the ledger, wealth snapshots, and the audit log so you can try again. FX rates, merchant notes, and allocation targets stay.</p>
       <label><input type="checkbox" name="confirm" value="1" required> I want to clear this ledger</label>
       <p><button class="danger" type="submit">Reset all data</button></p>
     </form>
     """
-    return page("Bring in statements", body, len(pending), request.query_params.get("notice", ""))
+    return page("Bring in statements", body, waiting_count(str(tenant["id"])), request.query_params.get("notice", ""))
 
 
 @app.post("/reset")
@@ -360,7 +372,7 @@ def queue_page(request: Request) -> HTMLResponse:
     pending = repository.list_pending(str(tenant["id"]))
     if not pending:
         body = "<p>Nothing is waiting. Ingest a statement to create cards.</p>"
-        return page("Approval queue", body, 0, request.query_params.get("notice", ""))
+        return page("Approval queue", body, waiting_count(str(tenant["id"])), request.query_params.get("notice", ""))
     cards = []
     for row in pending:
         flags = ", ".join(flag.get("kind", "flag") for flag in (row["flags"] or []))
@@ -388,7 +400,7 @@ def queue_page(request: Request) -> HTMLResponse:
         "<p>Approve a card to post it. Duplicates are suggested for rejection so the same spend is not counted twice.</p>"
         f"<form method='post' action='/queue'>{''.join(cards)}<button type='submit'>Submit decisions</button></form>"
     )
-    return page("Approval queue", body, len(pending), request.query_params.get("notice", ""))
+    return page("Approval queue", body, waiting_count(str(tenant["id"])), request.query_params.get("notice", ""))
 
 
 @app.post("/queue")
@@ -427,7 +439,7 @@ def report_page(request: Request, month: str | None = None) -> HTMLResponse:
     current = repository.list_ledger(tenant_id, year, mon)
     pending = repository.list_pending(tenant_id)
     if not current:
-        return page("Monthly expense report", "<p>No approved ledger rows for this month yet.</p>", len(pending))
+        return page("Monthly expense report", "<p>No approved ledger rows for this month yet.</p>", waiting_count(str(tenant["id"])))
     prior_mon = mon - 1 or 12
     prior_year = year if mon > 1 else year - 1
     report = build_monthly_report(current, repository.list_ledger(tenant_id, prior_year, prior_mon), year, mon)
@@ -461,7 +473,7 @@ def report_page(request: Request, month: str | None = None) -> HTMLResponse:
         month_form,
         selected,
     )
-    return page("Monthly expense report", body, len(pending), request.query_params.get("notice", ""), show_title=False)
+    return page("Monthly expense report", body, waiting_count(str(tenant["id"])), request.query_params.get("notice", ""), show_title=False)
 
 
 def selected_month(month: str | None, tenant_id: str) -> tuple[int, int, str]:
@@ -507,7 +519,7 @@ def ledger_page(request: Request) -> HTMLResponse:
     rows = repository.list_ledger(str(tenant["id"]))
     pending = repository.list_pending(str(tenant["id"]))
     if not rows:
-        return page("Approved ledger", "<p>The ledger is empty until you approve cards.</p>", len(pending))
+        return page("Approved ledger", "<p>The ledger is empty until you approve cards.</p>", waiting_count(str(tenant["id"])))
     table = "".join(
         "<tr>"
         f"<td>{esc(row['occurred_at'])}</td><td>{esc(row['merchant_normalized'])}</td>"
@@ -542,7 +554,7 @@ def ledger_page(request: Request) -> HTMLResponse:
       <button class="danger" type="submit">Delete record</button>
     </form>
     """
-    return page("Approved ledger", body, len(pending), request.query_params.get("notice", ""))
+    return page("Approved ledger", body, waiting_count(str(tenant["id"])), request.query_params.get("notice", ""))
 
 
 @app.post("/ledger/delete")
@@ -576,11 +588,204 @@ def audit_page() -> HTMLResponse:
     rows = repository.list_audit(str(tenant["id"]))
     pending = repository.list_pending(str(tenant["id"]))
     if not rows:
-        return page("Audit log", "<p>No decisions have been recorded yet.</p>", len(pending))
+        return page("Audit log", "<p>No decisions have been recorded yet.</p>", waiting_count(str(tenant["id"])))
     table = "".join(
         f"<tr><td>{esc(row['created_at'])}</td><td>{esc(row['action'])}</td><td>{esc(row['entity_type'])}</td>"
         f"<td>{esc(row['actor'])}</td><td>{esc(row['detail'])}</td></tr>"
         for row in rows
     )
     body = f"<table><thead><tr><th>When</th><th>Action</th><th>Entity</th><th>Actor</th><th>Detail</th></tr></thead><tbody>{table}</tbody></table>"
-    return page("Audit log", body, len(pending))
+    return page("Audit log", body, waiting_count(str(tenant["id"])))
+
+
+def _wealth_paths(folder_name: str) -> list[str]:
+    folder = SAMPLES_DIR / "wealth"
+    return [str(path) for path in sorted(folder.glob(folder_name))]
+
+
+@app.get("/wealth", response_class=HTMLResponse)
+def wealth_page(request: Request) -> HTMLResponse:
+    tenant, error = boot_or_error()
+    if error:
+        return error
+    tenant_id = str(tenant["id"])
+    pending = repository.list_wealth_pending(tenant_id)
+    snapshots = repository.list_snapshots(tenant_id)
+    cards = "".join(
+        f"<article class='card'><h2>{esc(row['account'])} · {esc(row['as_of'])}</h2>"
+        f"<p>Market value HK${esc(row['payload']['market_value_base'])}</p>"
+        f"<p>Unrealized P&amp;L HK${esc(row['payload']['unrealized_pnl_base'])}</p>"
+        f"<p class='muted'>{esc('; '.join(row['payload'].get('flags') or []) or 'No quantity mismatches.')}</p>"
+        f"<form method='post' action='/wealth/decide'>"
+        f"<input type='hidden' name='proposal_id' value='{esc(row['id'])}'>"
+        f"<label><input type='radio' name='decision' value='approved' checked> Approve snapshot</label> "
+        f"<label><input type='radio' name='decision' value='rejected'> Reject</label> "
+        f"<button type='submit'>Submit decision</button></form></article>"
+        for row in pending
+    )
+    history = "".join(
+        f"<li>{esc(row['as_of'])} · {esc(row['account'])} · HK${esc(row['market_value_base'])}</li>"
+        for row in snapshots
+    ) or "<li>No approved snapshot yet.</li>"
+    body = f"""
+    <p>Brokerage CSVs are checked in Python and stored as a snapshot only after you approve them. Base currency is HKD.</p>
+    <div class="row">
+      <form class="card" method="post" action="/wealth/baseline">
+        <h2>October wealth baseline</h2>
+        <p>Loads the sample Futu snapshot for 31 October 2026 so November returns have a starting value. This uses the explicit demo baseline rule.</p>
+        <button type="submit">Load October wealth baseline</button>
+      </form>
+      <form class="card" method="post" action="/wealth/samples/november">
+        <h2>November brokerage sample</h2>
+        <p>Includes a Tencent purchase, a dividend, a fee, and updated prices. The snapshot waits for your approval.</p>
+        <button type="submit">Load November brokerage sample</button>
+      </form>
+    </div>
+    <form class="card" method="post" action="/wealth/upload" enctype="multipart/form-data">
+      <h2>Upload brokerage CSV</h2>
+      <p>Use columns row_type, as_of, account, symbol, name, asset_class, side, quantity, price, cost_price, amount, currency, fee. Row types: holding, cash, trade, dividend, fee, deposit, withdrawal.</p>
+      <input type="file" name="files" multiple accept=".csv">
+      <p><button type="submit">Parse brokerage files</button></p>
+    </form>
+    <section class="card">
+      <h2>Waiting for approval</h2>
+      {cards or "<p>No wealth cards are waiting.</p>"}
+    </section>
+    <section class="card">
+      <h2>Approved snapshots</h2>
+      <ul>{history}</ul>
+    </section>
+    """
+    return page("Wealth", body, waiting_count(tenant_id), request.query_params.get("notice", ""))
+
+
+@app.post("/wealth/baseline")
+def load_wealth_baseline() -> Response:
+    tenant = boot()
+    paths = _wealth_paths("2026-10-*.csv")
+    if repository.list_snapshots(str(tenant["id"])):
+        notice = "A wealth snapshot is already stored. Reset data if you want to load the baseline again."
+    else:
+        result = start_wealth_run(paths, actor=DEMO_WEALTH_BASELINE, auto_approve=True)
+        notice = "Posted the October wealth snapshot."
+        if result["skipped"]:
+            notice = "October wealth baseline was already ingested."
+    return RedirectResponse("/wealth?notice=" + quote(notice), status_code=303)
+
+
+@app.post("/wealth/samples/november")
+def load_wealth_november() -> Response:
+    boot()
+    result = start_wealth_run(_wealth_paths("2026-11-*.csv"), actor="user")
+    notice = f"{len(result['created'])} wealth card is waiting for approval."
+    if result["skipped"]:
+        notice = "The November brokerage sample was already ingested."
+    return RedirectResponse("/wealth?notice=" + quote(notice), status_code=303)
+
+
+@app.post("/wealth/upload")
+async def upload_wealth(files: list[UploadFile] = File(default=[])) -> Response:
+    boot()
+    if not files:
+        return RedirectResponse("/wealth?notice=" + quote("Choose at least one brokerage CSV."), status_code=303)
+    if len(files) > MAX_UPLOAD_FILES:
+        return RedirectResponse("/wealth?notice=" + quote(f"Upload at most {MAX_UPLOAD_FILES} files at a time."), status_code=303)
+    saved = []
+    try:
+        for upload in files:
+            data = await upload.read(MAX_UPLOAD_BYTES + 1)
+            saved.append(str(save_upload(upload.filename or "brokerage.csv", data)))
+        result = start_wealth_run(saved, actor="user")
+    except ValueError as exc:
+        return RedirectResponse("/wealth?notice=" + quote(str(exc)), status_code=303)
+    except Exception:
+        return RedirectResponse("/wealth?notice=" + quote("The brokerage file could not be parsed."), status_code=303)
+    notice = f"{len(result['created'])} wealth card(s) need a decision."
+    if result["skipped"]:
+        notice += " Some files were already ingested and were not counted again."
+    return RedirectResponse("/wealth?notice=" + quote(notice), status_code=303)
+
+
+@app.post("/wealth/decide")
+def decide_wealth_card(proposal_id: str = Form(), decision: str = Form()) -> Response:
+    boot()
+    try:
+        decide_wealth(proposal_id, decision, actor="user")
+    except ValueError as exc:
+        return RedirectResponse("/wealth?notice=" + quote(str(exc)), status_code=303)
+    notice = "Snapshot approved." if decision == "approved" else "Wealth card rejected."
+    target = "/wealth/report" if decision == "approved" else "/wealth"
+    return RedirectResponse(target + "?notice=" + quote(notice), status_code=303)
+
+
+def _wealth_report_context(tenant_id: str, target: str | None, years: str | None, contribution: str | None):
+    snapshots = repository.list_snapshots(tenant_id)
+    if not snapshots:
+        return None
+    current = snapshots[-1]
+    prior = snapshots[-2] if len(snapshots) > 1 else None
+    payload = current.get("payload") or {}
+    view = dict(current)
+    view["external_flow_base"] = payload.get("external_flow_base") or "0"
+    holdings = repository.list_holdings(str(current["id"]))
+    report = build_wealth_report(
+        view,
+        holdings,
+        prior,
+        repository.allocation_targets(tenant_id),
+        money(target or "500000"),
+        int(years or 15),
+        money(contribution or "3000"),
+    )
+    return report, holdings
+
+
+@app.get("/wealth/report", response_class=HTMLResponse)
+def wealth_report_page(request: Request, target: str | None = None, years: str | None = None, contribution: str | None = None) -> HTMLResponse:
+    tenant, error = boot_or_error()
+    if error:
+        return error
+    tenant_id = str(tenant["id"])
+    try:
+        context = _wealth_report_context(tenant_id, target, years, contribution)
+    except Exception as exc:
+        return page("Wealth report", f"<p>{esc(str(exc))}</p>", waiting_count(tenant_id))
+    if context is None:
+        return page("Wealth report", "<p>No approved snapshot yet. Load a brokerage statement on the Wealth page.</p>", waiting_count(tenant_id))
+    report, holdings = context
+    form = (
+        "<form method='get' action='/wealth/report'>"
+        f"<label>Target <input name='target' value='{esc(report['target_value'])}'></label> "
+        f"<label>Years <input name='years' value='{esc(report['years'])}'></label> "
+        f"<label>Monthly addition <input name='contribution' value='{esc(report['monthly_contribution'])}'></label> "
+        "<button type='submit'>Show</button></form>"
+    )
+    body = render_wealth_report(report, holdings, form)
+    return page("Wealth report", body, waiting_count(tenant_id), request.query_params.get("notice", ""), show_title=False)
+
+
+@app.get("/wealth/report.md")
+def wealth_report_markdown() -> Response:
+    tenant = boot()
+    context = _wealth_report_context(str(tenant["id"]), None, None, None)
+    if context is None:
+        return Response("No approved snapshot yet.", media_type="text/plain")
+    report, _holdings = context
+    repository.save_wealth_report(str(tenant["id"]), report["as_of"], report, report["markdown"])
+    return Response(report["markdown"], media_type="text/markdown", headers={"Content-Disposition": "attachment; filename=wealth-report.md"})
+
+
+@app.get("/wealth/report.csv")
+def wealth_report_csv() -> Response:
+    tenant = boot()
+    snapshots = repository.list_snapshots(str(tenant["id"]))
+    if not snapshots:
+        return Response("No approved snapshot yet.", media_type="text/plain")
+    rows = repository.list_holdings(str(snapshots[-1]["id"]))
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["symbol", "name", "asset_class", "quantity", "price", "cost_price", "currency", "market_value_base", "cost_basis_base"])
+    for row in rows:
+        writer.writerow([row["symbol"], row["name"], row["asset_class"], row["quantity"], row["price"], row["cost_price"], row["currency"], row["market_value_base"], row["cost_basis_base"]])
+    return Response(buffer.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=wealth-holdings.csv"})
+
