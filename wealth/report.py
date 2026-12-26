@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from core.money import cents, money
-from phase2.accounting import ASSET_LABELS, allocation, period_returns, trajectory
+from wealth.accounting import ASSET_LABELS, allocation, period_returns, trajectory
 
 DISCLAIMER = (
     "These notes are observations from approved snapshots and stated scenario assumptions. "

@@ -9,11 +9,11 @@ from pathlib import Path
 from dateutil import parser as dateparser
 
 from core.money import money
+from core.pdf import extract_pdf_text
 from core.rules import normalize_merchant
-from phase1.categories import categorize
-from phase1.statements import (
+from expenses.categories import categorize
+from expenses.statements import (
     decode_statement_bytes,
-    extract_pdf_text,
     looks_like_alipay_export,
     looks_like_wechat_export,
     parse_alipay_csv,
@@ -110,7 +110,7 @@ def parse_csv(text: str, filename: str, source_kind: str) -> list[dict]:
     sample = "\n".join(line for line in text.splitlines() if line.strip() and not line.startswith("#"))
     if looks_like_wechat_export(sample):
         table = list(csv.reader(io.StringIO(sample)))
-        from phase1.statements import parse_wechat_table
+        from expenses.statements import parse_wechat_table
 
         return _require_rows(parse_wechat_table(table, filename), filename)
     reader = csv.DictReader(io.StringIO(sample))

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
 
-TWOPLACES = Decimal("0.01")
-FOURPLACES = Decimal("0.00000001")
+CENTS = Decimal("0.01")
+EIGHT_PLACES = Decimal("0.00000001")
 
 
-def D(value: object) -> Decimal:
+def parse_decimal(value: object) -> Decimal:
     if isinstance(value, Decimal):
         return value
     if value is None or value == "":
@@ -20,11 +20,11 @@ def D(value: object) -> Decimal:
 
 def money(value: object) -> Decimal:
     """Keep eight decimal places so crypto quantities and prices survive."""
-    return D(value).quantize(FOURPLACES, rounding=ROUND_HALF_UP)
+    return parse_decimal(value).quantize(EIGHT_PLACES, rounding=ROUND_HALF_UP)
 
 
 def cents(value: object) -> Decimal:
-    return D(value).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+    return parse_decimal(value).quantize(CENTS, rounding=ROUND_HALF_UP)
 
 
 def to_base(amount: object, rate: object) -> Decimal:

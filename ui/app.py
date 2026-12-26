@@ -12,12 +12,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.config import DEMO_BASELINE_RULE, SAMPLES_DIR, llm_api_key
-from core.graph import resume_run, start_run
+from core.graph import resume_expense_run, start_expense_run
 from core.money import cents
 from core.pipeline import suggested_decision
 from core.uploads import save_upload
 from db import repository
-from phase1.report import build_monthly_report
+from expenses.report import build_monthly_report
 
 st.set_page_config(page_title="Ledger Desk", page_icon="📒", layout="wide")
 
@@ -50,9 +50,9 @@ def load_sample_baseline(tenant_id: str) -> str:
     october = sorted((SAMPLES_DIR / "2026-10").glob("*.csv"))
     if repository.list_ledger(tenant_id, 2026, 10):
         return "October baseline is already on the ledger."
-    result = start_run([str(path) for path in october], actor=DEMO_BASELINE_RULE)
+    result = start_expense_run([str(path) for path in october], actor=DEMO_BASELINE_RULE)
     decisions = {str(row["id"]): "approved" for row in result["pending"]}
-    resume_run(result["run_id"], decisions, actor=DEMO_BASELINE_RULE)
+    resume_expense_run(result["run_id"], decisions, actor=DEMO_BASELINE_RULE)
     return f"Posted {len(decisions)} October baseline rows under the explicit {DEMO_BASELINE_RULE} rule."
 
 
@@ -64,7 +64,7 @@ def main() -> None:
         return
     tenant_id = str(tenant["id"])
     st.title("Ledger Desk")
-    st.caption("Phase 1 expense reconciliation. Statements are parsed, checked by rules, and written to the ledger only after you approve them.")
+    st.caption("Expense reconciliation. Statements are parsed, checked by rules, and written to the ledger only after you approve them.")
 
     if llm_api_key():
         st.info(
@@ -104,7 +104,7 @@ def render_ingest(tenant_id: str) -> None:
             st.success(load_sample_baseline(tenant_id))
         if st.button("Load November sample statements", use_container_width=True):
             paths = [str(path) for path in sorted((SAMPLES_DIR / "2026-11").iterdir()) if path.is_file()]
-            result = start_run(paths, actor="user")
+            result = start_expense_run(paths, actor="user")
             st.session_state["run_id"] = result["run_id"]
             if result["skipped_files"]:
                 st.warning("Some files were already ingested and were not counted again.")
@@ -126,7 +126,7 @@ def render_ingest(tenant_id: str) -> None:
             try:
                 for upload in uploads:
                     saved.append(str(save_upload(upload.name, bytes(upload.getbuffer()))))
-                result = start_run(saved, actor="user", allow_llm=allow_llm)
+                result = start_expense_run(saved, actor="user", allow_llm=allow_llm)
             except ValueError as exc:
                 st.error(str(exc))
             else:
@@ -173,7 +173,7 @@ def render_queue(tenant_id: str, pending: list[dict]) -> None:
             decisions[str(row["id"])] = choice
     if st.button("Submit decisions", type="primary"):
         run_id = st.session_state.get("run_id") or str(pending[0]["run_id"])
-        result = resume_run(run_id, decisions, actor="user")
+        result = resume_expense_run(run_id, decisions, actor="user")
         st.success("Decisions recorded. Approved rows are on the ledger.")
         if result.get("report"):
             st.session_state["latest_report"] = result["report"]

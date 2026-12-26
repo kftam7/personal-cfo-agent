@@ -6,11 +6,11 @@ from pathlib import Path
 from core.config import SAMPLES_DIR
 from core.money import money
 from db import repository
-from phase2.accounting import apply_activity, period_returns, trajectory
-from phase2.graph import decide, start_run
-from phase2.parser import parse_brokerage_csv
-from phase2.report import build_wealth_report
-from phase2.service import DEMO_WEALTH_BASELINE
+from wealth.accounting import apply_activity, period_returns, trajectory
+from wealth.graph import decide_wealth_proposal, start_wealth_review
+from wealth.parser import parse_brokerage_csv
+from wealth.report import build_wealth_report
+from wealth.service import DEMO_WEALTH_BASELINE
 
 
 def setup_module() -> None:
@@ -67,7 +67,7 @@ def test_wealth_upload_reuses_a_file_expenses_already_stored():
             """,
             (tenant_id, run["id"], source["id"], datetime.now(timezone.utc), datetime.now(timezone.utc).date()),
         )
-    result = start_run([str(sample)], actor="test")
+    result = start_wealth_review([str(sample)], actor="test")
     assert len(result["created"]) == 1
     kept = repository.find_source_file(tenant_id, digest)
     assert str(kept["id"]) == str(source["id"])
@@ -85,14 +85,14 @@ def test_wealth_upload_reuses_a_file_expenses_already_stored():
 def test_november_sample_waits_for_approval_and_report_states_assumptions():
     tenant = repository.get_tenant()
     tenant_id = str(tenant["id"])
-    october = start_run([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
+    october = start_wealth_review([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
     assert october["created"]
-    november = start_run([str(SAMPLES_DIR / "wealth" / "2026-11-futu.csv")], actor="test")
+    november = start_wealth_review([str(SAMPLES_DIR / "wealth" / "2026-11-futu.csv")], actor="test")
     pending = repository.list_wealth_pending(tenant_id)
     assert pending, "November brokerage sample should wait for approval"
     assert repository.list_snapshots(tenant_id), "October baseline should already be stored"
     assert len(repository.list_snapshots(tenant_id)) == 1
-    decide(str(pending[0]["id"]), "approved", actor="test")
+    decide_wealth_proposal(str(pending[0]["id"]), "approved", actor="test")
     snapshots = repository.list_snapshots(tenant_id)
     assert len(snapshots) == 2
     holdings = repository.list_holdings(str(snapshots[-1]["id"]))
@@ -107,7 +107,7 @@ def test_november_sample_waits_for_approval_and_report_states_assumptions():
     assert report["assumptions"]
     assert "not personalized financial advice" in report["disclaimer"]
     assert Decimal(report["twr"]) != 0
-    again = start_run([str(SAMPLES_DIR / "wealth" / "2026-11-futu.csv")], actor="test")
+    again = start_wealth_review([str(SAMPLES_DIR / "wealth" / "2026-11-futu.csv")], actor="test")
     assert again["skipped"] or not repository.list_wealth_pending(tenant_id)
 
 

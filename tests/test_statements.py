@@ -6,8 +6,8 @@ from openpyxl import Workbook
 
 from core.rules import classify_records
 from core.uploads import safe_upload_name
-from phase1.parsers import detect_source_kind, parse_file
-from phase1.statements import parse_boc_text, parse_credit_card_text, parse_hangseng_text, parse_mortgage_advice
+from expenses.parsers import detect_source_kind, parse_file
+from expenses.statements import parse_boc_text, parse_credit_card_text, parse_hangseng_text, parse_mortgage_advice
 
 
 def test_xlsx_uploads_are_allowed():

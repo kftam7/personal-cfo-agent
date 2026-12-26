@@ -1,4 +1,4 @@
-# Phase 2
+# Wealth
 
 Wealth tracking for approved brokerage snapshots.
 

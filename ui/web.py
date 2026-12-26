@@ -10,18 +10,18 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from core.config import DEMO_BASELINE_RULE, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAMPLES_DIR, llm_api_key
-from core.graph import resume_run, start_run
+from core.graph import resume_expense_run, start_expense_run
 from core.pipeline import suggested_decision
 from core.money import cents, money
 from core.targets import expense_year_to_date, target_gap
 from core.uploads import safe_upload_name, save_upload
 from core.viewer import verified_viewer
 from db import repository
-from phase1.report import build_monthly_report
-from phase2.graph import decide as decide_wealth
-from phase2.graph import start_run as start_wealth_run
-from phase2.report import build_wealth_report
-from phase2.service import DEMO_WEALTH_BASELINE, start_wealth_uploads
+from expenses.report import build_monthly_report
+from wealth.graph import decide_wealth_proposal as decide_wealth
+from wealth.graph import start_wealth_review
+from wealth.report import build_wealth_report
+from wealth.service import DEMO_WEALTH_BASELINE, start_wealth_uploads
 from ui.dashboard import render_report_dashboard
 from ui.wealth import render_wealth_report
 
@@ -198,11 +198,11 @@ def page(
     .eyebrow {{ margin: 0; color: var(--blue); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.75rem; }}
     .report-hero h1 {{ font-size: 2rem; margin: 0.15rem 0; }}
     .hero-meta {{ display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0; color: var(--muted); }}
-    .hero-meta span, .phase {{ background: white; border: 1px solid var(--line); border-radius: 999px; padding: 0.25rem 0.7rem; }}
+    .hero-meta span, .desk-label {{ background: white; border: 1px solid var(--line); border-radius: 999px; padding: 0.25rem 0.7rem; }}
     .hero-actions {{ align-items: center; }}
     .hero-actions form {{ display: flex; gap: 0.4rem; align-items: center; }}
     .hero-actions select {{ width: auto; }}
-    .phase {{ color: var(--blue); font-weight: 700; }}
+    .desk-label {{ color: var(--blue); font-weight: 700; }}
     .kpis {{ flex-wrap: wrap; margin-bottom: 1rem; }}
     .kpi {{ flex: 1 1 220px; padding: 1rem; display: flex; gap: 0.8rem; align-items: center; }}
     .kpi p, .kpi small {{ margin: 0; color: var(--muted); }}
@@ -463,9 +463,9 @@ def load_baseline() -> Response:
         notice = "October baseline is already on the ledger."
     else:
         october = sorted((SAMPLES_DIR / "2026-10").glob("*.csv"))
-        result = start_run([str(path) for path in october], actor=DEMO_BASELINE_RULE)
+        result = start_expense_run([str(path) for path in october], actor=DEMO_BASELINE_RULE)
         decisions = {str(row["id"]): "approved" for row in result["pending"]}
-        resume_run(result["run_id"], decisions, actor=DEMO_BASELINE_RULE)
+        resume_expense_run(result["run_id"], decisions, actor=DEMO_BASELINE_RULE)
         notice = f"Posted {len(decisions)} October baseline rows."
     return RedirectResponse(f"/expenses?notice={quote(notice)}", status_code=303)
 
@@ -474,7 +474,7 @@ def load_baseline() -> Response:
 def load_november() -> Response:
     boot()
     paths = [str(path) for path in sorted((SAMPLES_DIR / "2026-11").iterdir()) if path.is_file()]
-    result = start_run(paths, actor="user")
+    result = start_expense_run(paths, actor="user")
     notice = f"{len(result['pending'])} cards are waiting in the approval queue."
     if result["skipped_files"]:
         notice += " Some files were already ingested and were not counted again."
@@ -496,7 +496,7 @@ async def upload_files(files: list[UploadFile] = File(default=[]), allow_llm: st
         for upload in files:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
             saved.append(str(save_upload(upload.filename or "upload.csv", data)))
-        result = start_run(saved, actor="user", allow_llm=allow_llm == "1" and bool(llm_api_key()))
+        result = start_expense_run(saved, actor="user", allow_llm=allow_llm == "1" and bool(llm_api_key()))
     except ValueError as exc:
         return RedirectResponse("/expenses?notice=" + quote(str(exc)), status_code=303)
     except Exception:
@@ -568,7 +568,7 @@ async def submit_queue(request: Request) -> Response:
         decisions[str(row["id"])] = choice
     if not pending:
         return RedirectResponse("/expenses/queue", status_code=303)
-    resume_run(str(pending[0]["run_id"]), decisions, actor="user")
+    resume_expense_run(str(pending[0]["run_id"]), decisions, actor="user")
     return RedirectResponse("/expenses/report?notice=" + quote("Decisions recorded. Approved rows are on the expense ledger."), status_code=303)
 
 
@@ -949,7 +949,7 @@ def load_wealth_baseline() -> Response:
     if repository.list_snapshots(str(tenant["id"])):
         notice = "A wealth snapshot is already stored. Reset wealth data if you want to load the baseline again."
     else:
-        result = start_wealth_run(paths, actor=DEMO_WEALTH_BASELINE, auto_approve=True)
+        result = start_wealth_review(paths, actor=DEMO_WEALTH_BASELINE, auto_approve=True)
         notice = "Posted the October wealth snapshot."
         if result["skipped"]:
             notice = "October wealth baseline was already ingested."
@@ -959,7 +959,7 @@ def load_wealth_baseline() -> Response:
 @app.post("/wealth/samples/november")
 def load_wealth_november() -> Response:
     boot()
-    result = start_wealth_run(_wealth_paths("2026-11-*.csv"), actor="user")
+    result = start_wealth_review(_wealth_paths("2026-11-*.csv"), actor="user")
     notice = f"{len(result['created'])} wealth card is waiting for approval."
     if result["skipped"]:
         notice = "The November brokerage sample was already ingested."

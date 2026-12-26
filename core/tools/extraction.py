@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from core.config import llm_api_key, llm_base_url, llm_model
 from core.money import money
-from phase1.parsers import parse_file
+from expenses.parsers import parse_file
 
 
 class ExtractedTransaction(BaseModel):
@@ -44,7 +44,7 @@ def extract_with_llm(path: Path) -> list[dict]:
         f"FILE: {path.name}\n"
     )
     if path.suffix.lower() == ".pdf":
-        from phase1.parsers import extract_pdf_text
+        from core.pdf import extract_pdf_text
 
         prompt += extract_pdf_text(path.read_bytes())
     else:
@@ -65,7 +65,7 @@ def extract_with_llm(path: Path) -> list[dict]:
         parsed = ExtractedTransaction.model_validate(item)
         from dateutil import parser as dateparser
         from core.rules import normalize_merchant
-        from phase1.categories import categorize
+        from expenses.categories import categorize
 
         amount = money(parsed.amount)
         rows.append(

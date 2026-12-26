@@ -1,12 +1,12 @@
 from decimal import Decimal
 
 from core.config import SAMPLES_DIR
-from core.graph import resume_run, start_run
+from core.graph import resume_expense_run, start_expense_run
 from core.money import money
 from core.targets import expense_year_to_date, target_gap
 from db import repository
-from phase2.graph import start_run as start_wealth_run
-from phase2.service import DEMO_WEALTH_BASELINE
+from wealth.graph import start_wealth_review
+from wealth.service import DEMO_WEALTH_BASELINE
 
 
 def setup_module() -> None:
@@ -33,10 +33,10 @@ def test_wealth_reset_leaves_expense_rows_and_expense_reset_leaves_snapshots():
     tenant = repository.get_tenant()
     tenant_id = str(tenant["id"])
     october = sorted((SAMPLES_DIR / "2026-10").glob("*.csv"))
-    result = start_run([str(path) for path in october], actor="test")
+    result = start_expense_run([str(path) for path in october], actor="test")
     decisions = {str(row["id"]): "approved" for row in result["pending"]}
-    resume_run(result["run_id"], decisions, actor="test")
-    start_wealth_run([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
+    resume_expense_run(result["run_id"], decisions, actor="test")
+    start_wealth_review([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
     assert repository.list_ledger(tenant_id)
     assert repository.list_snapshots(tenant_id)
 
@@ -46,7 +46,7 @@ def test_wealth_reset_leaves_expense_rows_and_expense_reset_leaves_snapshots():
     assert repository.list_audit(tenant_id, scope="wealth")
     assert all(row["detail"].get("scope") != "wealth" or row["action"] == "reset" for row in repository.list_audit(tenant_id, scope="expense"))
 
-    start_wealth_run([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
+    start_wealth_review([str(SAMPLES_DIR / "wealth" / "2026-10-futu.csv")], actor=DEMO_WEALTH_BASELINE, auto_approve=True)
     repository.reset_expenses(tenant_id, actor="test")
     assert repository.list_ledger(tenant_id) == []
     assert repository.list_snapshots(tenant_id)

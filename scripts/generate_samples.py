@@ -1,4 +1,4 @@
-"""Write the sample Haidilao receipt PDF used by the Phase 1 demo."""
+"""Write the sample Haidilao receipt PDF used by the expense demo."""
 
 from pathlib import Path
 

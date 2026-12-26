@@ -1,10 +1,10 @@
 # Ledger Desk
 
-A learning-focused financial reconciliation and wealth-tracking agent. Phase 1 ingests expense statements, pauses for human approval, and writes an append-only ledger with a monthly expense report. Phase 2 ingests brokerage CSVs and wealth statement PDFs, pauses for approval, and writes portfolio snapshots with a wealth report.
+A learning-focused financial reconciliation and wealth-tracking agent. The Expenses desk ingests expense statements, pauses for human approval, and writes an append-only ledger with a monthly expense report. The Wealth desk ingests brokerage CSVs and wealth statement PDFs, pauses for approval, and writes portfolio snapshots with a wealth report.
 
 This is not a money-moving or advice-giving system. Report notes are observations from approved rows.
 
-## What Phase 1 does
+## What Expenses does
 
 - Parses Alipay CSV exports, WeChat Pay Excel bills, Bank of China PDFs, Hang Seng statements, Hang Seng credit-card PDFs, mortgage repayment advice, sample CSVs, and text receipts
 - Converts HKD, CNY, and USD with stored FX rates and source dates
@@ -16,7 +16,7 @@ This is not a money-moving or advice-giving system. Report notes are observation
 - Exports a Markdown packet and ledger CSV
 - Keeps its own ingest page, approval queue, ledger, monthly report, and audit log
 
-## What Phase 2 does
+## What Wealth does
 
 - Parses HSBC, Bright Smart, Binance, Futu securities, and Futu crypto statement PDFs, and a brokerage CSV of holdings, cash, trades, dividends, fees, deposits, and withdrawals
 - Converts HKD, CNY, USD, and JPY, and uses a statement exchange rate when the PDF prints one
@@ -63,11 +63,13 @@ pytest
 
 ## Layout
 
-- `core/graph.py` — LangGraph flow with `interrupt_before` on human review
+- `core/graph.py` — expense LangGraph flow with `interrupt_before` on human review
+- `core/pdf.py` — PDF text extraction and scan OCR shared by both desks
 - `core/rules.py` — deterministic matching
 - `db/schema.sql` — multi-tenant event log, proposals, ledger, corrections, audit
+- `expenses/` — expense statement parsing and the monthly expense report
 - `main.py` — web entrypoint for the approval cards and reports
 - `ui/app.py` — optional Streamlit view of the same flow
-- `phase2/` — brokerage parsing, cost basis, returns, and scenario paths
+- `wealth/` — brokerage parsing, cost basis, returns, and scenario paths
 - `samples/` — October baseline and November statements
 - `samples/wealth/` — October and November brokerage samples

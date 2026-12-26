@@ -29,10 +29,10 @@ def target_gap(actual: Decimal, target: Decimal | None) -> dict | None:
 
 
 def expense_year_to_date(entries: list[dict]) -> Decimal:
-    from phase1.report import _expense_amount
+    from expenses.report import expense_amount
 
     total = Decimal("0")
     for row in entries:
         if row.get("include_in_expenses"):
-            total += _expense_amount(row)
+            total += expense_amount(row)
     return money(total)

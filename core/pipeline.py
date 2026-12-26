@@ -10,8 +10,8 @@ from core.config import MAX_UPLOAD_BYTES
 from core.rules import classify_records, merchant_similarity
 from core.tools.extraction import extract_path
 from db import repository
-from phase1.normalize import normalize_rows
-from phase1.parsers import detect_source_kind
+from expenses.normalize import normalize_rows
+from expenses.parsers import detect_source_kind
 from rag.embeddings import cosine, embed_text
 
 

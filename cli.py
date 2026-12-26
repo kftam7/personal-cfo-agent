@@ -1,11 +1,11 @@
-"""CLI for the Phase 1 reconciliation flow."""
+"""CLI for the expense reconciliation flow."""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-from core.graph import start_run
+from core.graph import start_expense_run
 from core.pipeline import suggested_decision
 from db import repository
 
@@ -21,7 +21,7 @@ def main() -> None:
     repository.init_db()
     tenant = repository.get_tenant()
     if args.command == "ingest":
-        result = start_run([str(Path(path)) for path in args.paths])
+        result = start_expense_run([str(Path(path)) for path in args.paths])
         print(f"run {result['run_id']} awaiting review: {len(result['pending'])} cards")
         for row in result["pending"]:
             print(

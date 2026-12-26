@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-from uuid import uuid4
-
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
@@ -41,7 +38,7 @@ def get_graph():
     return _GRAPH
 
 
-def start_run(file_paths: list[str], actor: str = "user", allow_llm: bool = False) -> dict:
+def start_expense_run(file_paths: list[str], actor: str = "user", allow_llm: bool = False) -> dict:
     repository.init_db()
     tenant = repository.get_tenant()
     run = repository.create_run(str(tenant["id"]), {"file_paths": file_paths})
@@ -68,7 +65,7 @@ def start_run(file_paths: list[str], actor: str = "user", allow_llm: bool = Fals
     }
 
 
-def resume_run(run_id: str, decisions: dict[str, str], actor: str = "user") -> dict:
+def resume_expense_run(run_id: str, decisions: dict[str, str], actor: str = "user") -> dict:
     tenant = repository.get_tenant()
     config = {"configurable": {"thread_id": run_id}}
     graph = get_graph()
@@ -93,9 +90,3 @@ def resume_run(run_id: str, decisions: dict[str, str], actor: str = "user") -> d
     }
 
 
-def new_upload_path(filename: str) -> Path:
-    from core.uploads import safe_upload_name
-
-    repository.ensure_dirs()
-    safe = safe_upload_name(filename)
-    return Path("uploads") / f"{uuid4().hex}_{safe}"

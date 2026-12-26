@@ -2,8 +2,8 @@ from datetime import date
 from pathlib import Path
 
 from core.money import money
-from phase2.parser import parse_wealth_file
-from phase2.statements import parse_wealth_text
+from wealth.parser import parse_wealth_file
+from wealth.statements import parse_wealth_text
 
 
 HSBC = """

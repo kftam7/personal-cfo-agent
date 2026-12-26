@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from core.state import ReconciliationState
 from db import repository
-from phase1.report import build_monthly_report
+from expenses.report import build_monthly_report
 
 
 def report_node(state: ReconciliationState) -> ReconciliationState:

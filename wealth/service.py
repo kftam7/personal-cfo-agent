@@ -8,8 +8,8 @@ from pathlib import Path
 
 from core.money import cents, money, to_base
 from db import repository
-from phase2.accounting import apply_activity, opening_from_statement, value_snapshot
-from phase2.parser import parse_wealth_bytes
+from wealth.accounting import apply_activity, opening_from_statement, value_snapshot
+from wealth.parser import parse_wealth_bytes
 
 DEMO_WEALTH_BASELINE = "demo_wealth_baseline"
 

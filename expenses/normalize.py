@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from core.money import money, to_base
 from core.rules import normalize_merchant
-from phase1.categories import categorize
+from expenses.categories import categorize
 
 
 def normalize_rows(rows: list[dict], fx_lookup) -> list[dict]:

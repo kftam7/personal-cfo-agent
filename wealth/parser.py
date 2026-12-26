@@ -21,7 +21,7 @@ def parse_wealth_bytes(raw: bytes, filename: str) -> dict:
     if suffix == ".csv":
         return parse_brokerage_csv_bytes(raw, filename)
     if suffix == ".pdf":
-        from phase2.statements import parse_wealth_bytes as parse_pdf_bytes
+        from wealth.statements import parse_wealth_bytes as parse_pdf_bytes
 
         return parse_pdf_bytes(raw, filename)
     raise ValueError(f"{filename} must be a brokerage CSV or a wealth statement PDF")

@@ -9,7 +9,7 @@ from uuid import uuid4
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from phase2.service import DEMO_WEALTH_BASELINE, approve_wealth_proposal, reject_wealth_proposal, start_wealth_run
+from wealth.service import DEMO_WEALTH_BASELINE, approve_wealth_proposal, reject_wealth_proposal, start_wealth_run
 from db import repository
 
 _CHECKPOINTER = MemorySaver()
@@ -46,7 +46,7 @@ def get_graph():
     return _GRAPH
 
 
-def start_run(file_paths: list[str], actor: str = "user", auto_approve: bool = False) -> dict:
+def start_wealth_review(file_paths: list[str], actor: str = "user", auto_approve: bool = False) -> dict:
     tenant = repository.get_tenant()
     if auto_approve:
         return start_wealth_run([Path(path) for path in file_paths], actor or DEMO_WEALTH_BASELINE, auto_approve=True)
@@ -64,7 +64,7 @@ def start_run(file_paths: list[str], actor: str = "user", auto_approve: bool = F
     return {"created": created, "pending": pending, "skipped": result.get("skipped") or []}
 
 
-def decide(proposal_id: str, decision: str, actor: str = "user") -> None:
+def decide_wealth_proposal(proposal_id: str, decision: str, actor: str = "user") -> None:
     tenant = repository.get_tenant()
     tenant_id = str(tenant["id"])
     if decision == "approved":
@@ -89,5 +89,5 @@ def _persist(state: WealthState) -> WealthState:
     proposal_id = state.get("proposal_id")
     decision = state.get("decision")
     if proposal_id and decision:
-        decide(proposal_id, decision, state.get("actor", "user"))
+        decide_wealth_proposal(proposal_id, decision, state.get("actor", "user"))
     return state

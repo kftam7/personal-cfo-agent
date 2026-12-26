@@ -1,1 +1,1 @@
-"""Phase 1 reconciliation core."""
+"""Shared ledger setup, money rules, and approval workflow."""

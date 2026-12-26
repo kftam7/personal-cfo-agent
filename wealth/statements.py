@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from core.money import money
-from phase1.statements import extract_pdf_text
+from core.pdf import extract_pdf_text
 
 MONTHS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
