@@ -1,13 +1,16 @@
+"""Expense supervisor graph. Specialists run in order and pause for a human decision."""
+
 from __future__ import annotations
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from core.nodes.approver import human_review_node, persist_node
-from core.nodes.matcher import match_node
-from core.nodes.parser import parse_node
-from core.nodes.reporter import report_node
+from core.nodes.matcher_agent import matcher_agent
+from core.nodes.parser_agent import parser_agent
+from core.nodes.reporter_agent import reporter_agent
 from core.state import ReconciliationState
+from core.supervisor import expense_supervisor, route_expense
 from db import repository
 
 _CHECKPOINTER = MemorySaver()
@@ -16,17 +19,30 @@ _GRAPH = None
 
 def build_graph():
     graph = StateGraph(ReconciliationState)
-    graph.add_node("parse", parse_node)
-    graph.add_node("match", match_node)
+    graph.add_node("supervisor", expense_supervisor)
+    graph.add_node("parser", parser_agent)
+    graph.add_node("matcher", matcher_agent)
     graph.add_node("human_review", human_review_node)
     graph.add_node("persist", persist_node)
-    graph.add_node("report", report_node)
-    graph.add_edge(START, "parse")
-    graph.add_edge("parse", "match")
-    graph.add_edge("match", "human_review")
-    graph.add_edge("human_review", "persist")
-    graph.add_edge("persist", "report")
-    graph.add_edge("report", END)
+    graph.add_node("reporter", reporter_agent)
+    graph.add_edge(START, "supervisor")
+    graph.add_conditional_edges(
+        "supervisor",
+        route_expense,
+        {
+            "parser": "parser",
+            "matcher": "matcher",
+            "human_review": "human_review",
+            "persist": "persist",
+            "reporter": "reporter",
+            END: END,
+        },
+    )
+    graph.add_edge("parser", "supervisor")
+    graph.add_edge("matcher", "supervisor")
+    graph.add_edge("human_review", "supervisor")
+    graph.add_edge("persist", "supervisor")
+    graph.add_edge("reporter", "supervisor")
     # Pause before any human decision is applied or any ledger row is written.
     return graph.compile(checkpointer=_CHECKPOINTER, interrupt_before=["human_review"])
 
@@ -88,5 +104,3 @@ def resume_expense_run(run_id: str, decisions: dict[str, str], actor: str = "use
         "report": result.get("report") or {},
         "pending": repository.list_pending(str(tenant["id"])),
     }
-
-

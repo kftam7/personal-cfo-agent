@@ -59,11 +59,26 @@ Without a key, the official Alipay, WeChat, Bank of China, Hang Seng, and credit
 pytest
 ```
 
-`requirements.txt` is the hosted app. Streamlit, sample-receipt generation, and tests use `requirements-dev.txt`.
+`requirements.txt` is the hosted app. Streamlit, sample-receipt generation, tests, and the local MCP server use `requirements-dev.txt`.
+
+## Learning extensions
+
+The expense and wealth desks use a supervisor graph. The supervisor only chooses the next step. Parsing, matching, wealth analysis, human review, ledger writes, and reporting stay in specialist nodes. Financial amounts stay in Python. Both desks still pause with `interrupt_before` on human review, so a write happens only after a decision.
+
+```bash
+export DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/financial
+python -m mcp_server.server
+```
+
+MCP clients start that command themselves and only pass a short default environment, so the client configuration has to include `DATABASE_URL`.
+
+The MCP server speaks stdio and exposes five read-only tools for the personal ledger: `get_monthly_expense_report`, `list_pending_proposals`, `get_portfolio_snapshot`, `search_transactions`, and `get_audit_log`. The tools reuse the repository reads. They do not accept a tenant id, and they do not approve a card or write a ledger row. Install the MCP package with `requirements-dev.txt` or `mcp_server/requirements.txt`.
 
 ## Layout
 
-- `core/graph.py` — expense LangGraph flow with `interrupt_before` on human review
+- `core/graph.py` — expense supervisor graph with `interrupt_before` on human review
+- `core/nodes/` — parser, matcher, wealth analyst, and reporter specialists
+- `mcp_server/` — read-only MCP tools over the approved ledger
 - `core/pdf.py` — PDF text extraction and scan OCR shared by both desks
 - `core/rules.py` — deterministic matching
 - `db/schema.sql` — multi-tenant event log, proposals, ledger, corrections, audit

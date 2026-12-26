@@ -1,1 +1,1 @@
-"""LangGraph nodes for the expense approval flow."""
+"""LangGraph nodes for the expense and wealth supervisor graphs."""

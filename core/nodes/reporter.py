@@ -9,7 +9,7 @@ def report_node(state: ReconciliationState) -> ReconciliationState:
     tenant_id = state["tenant_id"]
     ledger = repository.list_ledger(tenant_id)
     if not ledger:
-        return {"report": {}, "status": "posted"}
+        return {"report": {}, "status": "reported"}
     latest = max(row["occurred_at"] for row in ledger)
     year, month = latest.year, latest.month
     current = repository.list_ledger(tenant_id, year, month)

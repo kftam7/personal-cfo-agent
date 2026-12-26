@@ -1,42 +1,47 @@
-"""LangGraph flow for brokerage statements. Snapshot writes wait for a human decision."""
+"""Wealth supervisor graph. Snapshot writes wait for a human decision."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TypedDict
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from wealth.service import DEMO_WEALTH_BASELINE, approve_wealth_proposal, reject_wealth_proposal, start_wealth_run
+from core.nodes.wealth_analyst import wealth_analyst_node
+from core.supervisor import route_wealth, wealth_supervisor
 from db import repository
+from wealth.graph_state import WealthState
+from wealth.service import DEMO_WEALTH_BASELINE, approve_wealth_proposal, reject_wealth_proposal, start_wealth_run
 
 _CHECKPOINTER = MemorySaver()
 _GRAPH = None
 
 
-class WealthState(TypedDict, total=False):
-    tenant_id: str
-    actor: str
-    file_paths: list[str]
-    auto_approve: bool
-    proposal_ids: list[str]
-    skipped: list[str]
-    decision: str
-    proposal_id: str
-
-
 def build_graph():
     graph = StateGraph(WealthState)
-    graph.add_node("parse", _parse)
-    graph.add_node("review", _review)
+    graph.add_node("supervisor", wealth_supervisor)
+    graph.add_node("parser", _parse)
+    graph.add_node("wealth_analyst", wealth_analyst_node)
+    graph.add_node("human_review", _review)
     graph.add_node("persist", _persist)
-    graph.add_edge(START, "parse")
-    graph.add_edge("parse", "review")
-    graph.add_edge("review", "persist")
-    graph.add_edge("persist", END)
-    return graph.compile(checkpointer=_CHECKPOINTER, interrupt_before=["persist"])
+    graph.add_edge(START, "supervisor")
+    graph.add_conditional_edges(
+        "supervisor",
+        route_wealth,
+        {
+            "parser": "parser",
+            "wealth_analyst": "wealth_analyst",
+            "human_review": "human_review",
+            "persist": "persist",
+            END: END,
+        },
+    )
+    graph.add_edge("parser", "supervisor")
+    graph.add_edge("wealth_analyst", "supervisor")
+    graph.add_edge("human_review", "supervisor")
+    graph.add_edge("persist", "supervisor")
+    return graph.compile(checkpointer=_CHECKPOINTER, interrupt_before=["human_review"])
 
 
 def get_graph():
@@ -77,11 +82,15 @@ def decide_wealth_proposal(proposal_id: str, decision: str, actor: str = "user")
 
 def _parse(state: WealthState) -> WealthState:
     result = start_wealth_run([Path(path) for path in state["file_paths"]], state.get("actor", "user"), auto_approve=False)
-    return {"proposal_ids": [str(row["id"]) for row in result["created"]], "skipped": result["skipped"]}
+    return {
+        "proposal_ids": [str(row["id"]) for row in result["created"]],
+        "skipped": result["skipped"],
+        "status": "parsed",
+    }
 
 
 def _review(state: WealthState) -> WealthState:
-    return state
+    return {"status": "reviewed"}
 
 
 def _persist(state: WealthState) -> WealthState:
@@ -90,4 +99,4 @@ def _persist(state: WealthState) -> WealthState:
     decision = state.get("decision")
     if proposal_id and decision:
         decide_wealth_proposal(proposal_id, decision, state.get("actor", "user"))
-    return state
+    return {"status": "posted"}
